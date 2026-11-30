@@ -171,10 +171,18 @@ shutdown force-flushes the tracer provider and then the meter provider.
 | --- | --- | --- | --- |
 | `groovemap.schema_init.duration` | histogram, seconds | `store` (`postgresql`, `neo4j`, `all`), `outcome` (`success`, `failure`) | this service, once per store plus one `store=all` measurement covering the whole run |
 | `db.client.operation.duration` | histogram, seconds | `db.system.name`, `db.operation.name`, `error.type` on failure | the runtime's PostgreSQL pool and Neo4j driver |
+| `db.client.connection.wait_time` | histogram, seconds | `db.system.name`, `db.client.connection.pool.name`, `error.type` on failure | the runtime's PostgreSQL pool |
+| `db.client.connection.count`, `db.client.connection.max`, `db.client.connection.pending_requests` | observable gauges | `db.system.name`, `db.client.connection.pool.name`, and `db.client.connection.state` on `count` | the runtime's PostgreSQL pool |
+| `groovemap.pipeline.pool.connections_closed` | counter | `db.client.connection.pool.name`, `reason` (`idle`, `lifetime`) | the runtime's PostgreSQL pool |
 | `groovemap.pipeline.reconnects` | counter | `system` | the runtime's resilient connection wrappers |
 | `groovemap.pipeline.circuit_breaker.state` | observable gauge | `system` | the runtime's circuit breakers |
 | `groovemap.runtime.event_loop.lag` | histogram, seconds | none | the event-loop monitor, sampled once a second |
 | `process.*` and `cpython.gc.*` | observable counters and gauges | see the runtime contract | the runtime's process view, installed by `setup_telemetry` |
+
+`db.client.operation.duration` and `db.client.connection.wait_time` use the runtime's
+seconds-scale bucket boundaries, 0.1 ms to 60 s. A longer observation, such as the session
+around a long index build or migration, is counted in the `+Inf` bucket; the histogram's count
+and sum stay exact. `groovemap.schema_init.duration` carries the SDK's default boundaries.
 
 The process view covers CPU time and utilization, resident and virtual memory, thread count,
 open file descriptors, context switches, and garbage collection. It is process-scoped only: no

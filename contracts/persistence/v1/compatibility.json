@@ -48,7 +48,7 @@
       "otel",
       "postgres"
     ],
-    "tested_commit": "e5d5ad620b22db7f92143f6a6f7228ecadb8aecf",
+    "tested_commit": "c440b6f8c23850ab20eb2851d4603cb63a58ce91",
     "tested_version": "0.1.0"
   },
   "catalog_item_supersession": {
