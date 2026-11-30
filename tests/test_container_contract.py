@@ -13,8 +13,8 @@ import pytest
 ROOT = Path(__file__).parent.parent
 AUTOMATION_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
 PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
-PG19_BASE_IMAGE = "postgres:19beta3-alpine@sha256:b1692e50613a21e61c424859f943b9e193ae73e5a8c68abd5382dfb235bf15fc"
-PG19_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
+POSTGRES_BASE_IMAGE = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
+POSTGRES_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
 
 
 def _required_executable(name: str) -> str:
@@ -199,7 +199,7 @@ def test_dependabot_pull_requests_run_the_ordinary_required_ci_graph() -> None:
     assert "schedule:" in workflow
     assert "workflow_dispatch:" in workflow
     jobs = workflow.split("jobs:\n", 1)[1]
-    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required", "postgres-19-beta"]
+    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required"]
     assert "jobs:\n  required:" in workflow
     assert "github.actor" not in workflow.lower()
     assert "dependabot" not in workflow.lower()
@@ -238,71 +238,64 @@ def test_dependabot_pull_requests_run_the_ordinary_required_ci_graph() -> None:
     assert PYTHON_LIBRARIES_REVISION in pyproject
 
 
-def test_integration_runs_a_required_and_an_advisory_engine_tier() -> None:
+def test_integration_runs_one_blocking_tier_on_postgresql_19() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     justfile = (ROOT / "Justfile").read_text()
-
-    required_job, advisory_job = workflow.split("  postgres-19-beta:\n", 1)
-
-    # PostgreSQL 18 is the gate: the reusable caller runs it and must fail the workflow.
-    assert "integration-command: just test-integration\n" in required_job
-    assert "continue-on-error" not in required_job
-
-    # PostgreSQL 19 beta reports without blocking until general availability.
-    assert "run: just test-integration-pg19" in advisory_job
-    assert "continue-on-error: true" in advisory_job
-
-    # One parameterized script serves both tiers; only the PostgreSQL image differs.
     script = (ROOT / "scripts" / "test-integration.sh").read_text()
-    assert "POSTGRES_INTEGRATION_IMAGE" in script
-    assert "NEO4J_INTEGRATION_IMAGE" in script
-    assert re.search(r"\ntest-integration:\n    bash scripts/test-integration\.sh\n", justfile)
-    assert "NEO4J_INTEGRATION_IMAGE" not in justfile
 
-    # The PostgreSQL 19 beta tier builds pgvector onto the tier's digest-pinned
-    # official image and runs the required script against that local image only.
-    assert f"--build-arg POSTGRES_BASE_IMAGE={PG19_BASE_IMAGE}" in justfile
-    assert "--file scripts/postgres19-pgvector.Dockerfile" in justfile
-    assert f"--tag {PG19_LOCAL_IMAGE}" in justfile
-    assert f"POSTGRES_INTEGRATION_IMAGE={PG19_LOCAL_IMAGE} POSTGRES_INTEGRATION_SHM_SIZE=256m bash scripts/test-integration.sh" in justfile
+    # The reusable caller runs the one tier, and it must fail the workflow.
+    assert "integration-command: just test-integration\n" in workflow
+    assert "continue-on-error" not in workflow
+
+    # The engine is the digest-pinned official PostgreSQL 19 image with pgvector
+    # built on, and the script runs that local image, never a registry reference.
+    assert f"--build-arg POSTGRES_BASE_IMAGE={POSTGRES_BASE_IMAGE}" in justfile
+    assert "--file scripts/postgres-pgvector.Dockerfile" in justfile
+    assert f"--tag {POSTGRES_LOCAL_IMAGE}" in justfile
+    assert f'postgres_image="${{POSTGRES_INTEGRATION_IMAGE:-{POSTGRES_LOCAL_IMAGE}}}"' in script
+    assert "NEO4J_INTEGRATION_IMAGE" in script
+
+    # The recipe builds, then runs the script; neither it nor CI overrides an engine image.
+    assert re.search(r"\ntest-integration:\n    docker build \\\n(?:        [^\n]+\n)+    bash scripts/test-integration\.sh\n(?!    )", justfile)
+    for text in (justfile, workflow):
+        assert "_INTEGRATION_IMAGE" not in text
+
+    # The beta and PostgreSQL 18 tiers are gone.
+    for text in (justfile, workflow, script):
+        for retired in ("19beta", "test-integration-pg19", "postgres:18"):
+            assert retired not in text
     assert "docker push" not in justfile
 
 
-def test_postgres19_tier_raises_shared_memory_for_the_hnsw_build() -> None:
-    """A parallel HNSW build needs `/dev/shm` at least as large as `maintenance_work_mem`.
+def test_integration_pgvector_image_builds_from_the_pinned_postgresql_19_base() -> None:
+    dockerfile = (ROOT / "scripts" / "postgres-pgvector.Dockerfile").read_text()
 
-    The PostgreSQL 18 tier never builds an HNSW index and keeps Docker's own
-    64 MB default; only the PostgreSQL 19 tier's recipe overrides it, and only
-    to fit its own modest, test-only `maintenance_work_mem` (see
-    docs/architecture.md, "Building the artist HNSW index") -- never the ~2 GB
-    ADR 0013 documents for production.
-    """
-    justfile = (ROOT / "Justfile").read_text()
-    script = (ROOT / "scripts" / "test-integration.sh").read_text()
-
-    assert "POSTGRES_INTEGRATION_SHM_SIZE" in script
-    assert '--shm-size "${postgres_shm_size}"' in script
-    assert "POSTGRES_INTEGRATION_SHM_SIZE=256m" in justfile
-    assert re.search(r"\ntest-integration:\n    bash scripts/test-integration\.sh\n", justfile), (
-        "the required PostgreSQL 18 tier must keep Docker's shm-size default"
-    )
-
-
-def test_postgres19_pgvector_image_builds_from_the_pinned_tier_base() -> None:
-    dockerfile = (ROOT / "scripts" / "postgres19-pgvector.Dockerfile").read_text()
-
-    assert f"ARG POSTGRES_BASE_IMAGE={PG19_BASE_IMAGE}" in dockerfile
+    assert f"ARG POSTGRES_BASE_IMAGE={POSTGRES_BASE_IMAGE}" in dockerfile
     assert "FROM ${POSTGRES_BASE_IMAGE}" in dockerfile
-    assert "ARG PGVECTOR_VERSION=v0.8.6" in dockerfile
+    assert "ARG PGVECTOR_VERSION=v0.8.7" in dockerfile
+    assert "ARG PGVECTOR_COMMIT=f37c13f68b57d2c3472b2214fbcff699d6d34876" in dockerfile
     assert '--branch "${PGVECTOR_VERSION}"' in dockerfile
     assert "https://github.com/pgvector/pgvector.git" in dockerfile
+    # A moved tag fails the build instead of shipping different code.
+    assert 'test "$(git -C /tmp/pgvector rev-parse HEAD)" = "${PGVECTOR_COMMIT}"' in dockerfile
 
     # Build tools are installed and removed within the same RUN layer.
-    build_step = next(line for line in dockerfile.splitlines() if line.strip().startswith("RUN apk add"))
-    run_layer_start = dockerfile.index(build_step)
-    run_layer = dockerfile[run_layer_start:]
+    run_layer = dockerfile[dockerfile.index("\nRUN apk add") :]
     assert "apk del .build-deps" in run_layer
     assert "HEALTHCHECK" not in dockerfile and "EXPOSE" not in dockerfile
+
+
+def test_integration_tier_raises_shared_memory_for_the_hnsw_build() -> None:
+    """A parallel HNSW build needs `/dev/shm` at least as large as `maintenance_work_mem`.
+
+    The tier raises Docker's 64 MB default only to fit the suite's own modest,
+    test-only `maintenance_work_mem` (see docs/architecture.md, "Building the
+    artist HNSW index"), never the ~2 GB ADR 0013 documents for production.
+    """
+    script = (ROOT / "scripts" / "test-integration.sh").read_text()
+
+    assert 'postgres_shm_size="${POSTGRES_INTEGRATION_SHM_SIZE:-256m}"' in script
+    assert '--shm-size "${postgres_shm_size}"' in script
 
 
 def test_integration_cleanup_removes_test_container_anonymous_volumes() -> None:

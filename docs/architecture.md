@@ -63,56 +63,75 @@ container), and is named `ghcr.io/groovemap-music/database-schema` when released
 
 ## Integration tiers
 
-The real-engine proof runs twice over one script, `scripts/test-integration.sh`. The script
-takes its engine images from `POSTGRES_INTEGRATION_IMAGE` and `NEO4J_INTEGRATION_IMAGE`, so a
-tier is an image choice rather than a second copy of the test. Both tiers apply the production
-initializers twice, compare the PostgreSQL and Neo4j catalogs across the two passes, assert
-that the six native identity tables carry an engine `uuidv7()` default, and prove sentinel
-rows survive the second pass.
+The real-engine proof runs through one script, `scripts/test-integration.sh`. The script
+takes its engine images from `POSTGRES_INTEGRATION_IMAGE` and `NEO4J_INTEGRATION_IMAGE`; the
+PostgreSQL default is the local image the recipe builds, and the Neo4j default is a
+digest-pinned reference. It applies the production initializers twice,
+compares the PostgreSQL and Neo4j catalogs across the two passes, asserts that the native
+identity tables carry an engine `uuidv7()` default, and proves sentinel rows survive the
+second pass.
 
 | Tier | Recipe | PostgreSQL engine | CI status |
 | --- | --- | --- | --- |
-| Required | `just test-integration` | `postgres:18-alpine`, digest-pinned | Blocks merge |
-| Advisory | `just test-integration-pg19` | `postgres:19beta3-alpine`, digest-pinned, with pgvector 0.8.6 built on locally | Reports only |
+| Required | `just test-integration` | `postgres:19-alpine` (PostgreSQL 19.0), digest-pinned, with pgvector 0.8.7 built on locally | Blocks merge |
 
-The required tier is the gate. It pins the PostgreSQL major version deployment runs, and the
-shared reusable workflow executes it as `integration-command`. The advisory tier exists so the
-schema has a real PostgreSQL 19 engine to test on before general availability, and so a
-regression in a beta is visible here rather than on the day deployment upgrades. Because the
-reusable workflow accepts a single integration command, the advisory tier is a
-repository-local job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) that calls
-the recipe directly and carries `continue-on-error: true`. A beta failure is therefore a
-signal, not a merge block. Both tiers share the same Neo4j image; only the PostgreSQL engine
-differs, so a divergence between them is attributable to the engine.
+There is one tier and it is the gate: the shared reusable workflow executes it as
+`integration-command`. The recipe builds
+[`scripts/postgres-pgvector.Dockerfile`](../scripts/postgres-pgvector.Dockerfile) onto the
+digest-pinned official image and runs the script against that local, never-published image.
+Because the engine has pgvector, the
+[ADR 0013](https://github.com/groovemap-music/design/blob/main/docs/adr/0013-pgvector-catalog-embeddings.md)
+scenarios (the `artist_embeddings` table, its grants, and the HNSW builds) run on every change.
+`test_the_integration_engine_is_postgresql_19_with_pgvector` fails the suite on an engine
+without a released PostgreSQL 19 and pgvector, so those scenarios cannot skip unnoticed.
 
-The script also takes the PostgreSQL container's shared memory size from
-`POSTGRES_INTEGRATION_SHM_SIZE`, defaulting to Docker's own 64 MB. The PG18 tier never builds an
-HNSW index and leaves this at the default. The PG19 tier's own integration test builds the
-artist embeddings HNSW index (`build_artist_embeddings_index` in
+GrooveMap runs the
+[`groovemap-music/postgres`](https://github.com/groovemap-music/postgres) v19.0.0 release,
+which is this same base digest with pgvector built from the same tag and commit. The tier does
+not pull it because that release is published for `linux/amd64` only. On an arm64 workstation
+it runs under emulation, where the suite does not finish within its per-test timeout: the
+identity ledger test that races refreshes against writers took 9.7 s on a native arm64
+PostgreSQL 19.0 and exceeded the 60 s limit on the emulated release (measured 2026-11-30,
+Colima without Rosetta). Building from the same sources runs natively on both architectures.
+The cost is that the tier needs the Alpine package index and the pgvector repository to be
+reachable, and that the binary it tests is built from production's sources without being
+production's binary. CI is `linux/amd64` and could run the release natively, but it builds this
+image too, so that CI and workstations test one engine: nothing in this repository runs the
+released image.
+
+The suite builds the artist embeddings HNSW index (`build_artist_embeddings_index` in
 [`postgres.py`](../src/groovemap_schema/postgres.py)) over a small synthetic fixture, and a
 parallel HNSW build needs `/dev/shm` at least as large as the `maintenance_work_mem` it runs
-with; `just test-integration-pg19` sets `POSTGRES_INTEGRATION_SHM_SIZE=256m` to cover the
-modest, test-only `maintenance_work_mem` that build passes (never the ~2 GB the "Building the
-artist HNSW index" procedure below documents for production).
+with. The script therefore gives the PostgreSQL container 256 MB of shared memory
+(`POSTGRES_INTEGRATION_SHM_SIZE`) instead of Docker's 64 MB default, which covers the modest,
+test-only `maintenance_work_mem` that build passes (never the ~2 GB the "Building the artist
+HNSW index" procedure below documents for production).
 
-### Promoting the beta tier at general availability
+No real engine in this tier runs without pgvector or on PostgreSQL 18. The initializer still
+supports both: PostgreSQL 18 remains the minimum, and a server without pgvector skips the
+vector table and its index. The unit tests cover that gate.
 
-When PostgreSQL 19 reaches general availability, promote the advisory tier in this order:
+### Upgrade note: the move to PostgreSQL 19 GA
 
-1. Repoint `test-integration-pg19` in the [`Justfile`](../Justfile) at the digest of the
-   released `postgres:19-alpine` image and confirm the tier passes locally.
-2. Move the released digest onto `test-integration` so the required tier gates on
-   PostgreSQL 19, and coordinate that change with the deployment repository, which owns the
-   running engine version.
-3. Delete the `postgres-19-beta` job from `ci.yml`, drop the `test-integration-pg19` recipe,
-   and remove the two-tier assertions from
-   [`scripts/check-repository.py`](../scripts/check-repository.py), which enforces that the
-   required job stays free of `continue-on-error` and that the advisory job keeps it.
-4. Update this section and the README so the repository again documents a single required
-   integration tier.
+PostgreSQL 19 reached general availability, which was the exit condition of the advisory beta
+tier. The two earlier tiers, a required one on `postgres:18-alpine` and an advisory
+`test-integration-pg19` one on `postgres:19beta3-alpine` with pgvector built locally, are now
+the single required tier above. The `postgres-19-beta` CI job and the `test-integration-pg19`
+recipe are gone, and the test-only pgvector Dockerfile moved from the beta base and pgvector
+0.8.6 to the released base and pgvector 0.8.7.
 
-Until step 2 lands, the PostgreSQL 18 digest and recipe are the gate and must not be changed
-to accommodate a beta result.
+This changes what the repository tests, not the schema: no database statement or persistence
+contract changed. Which engine a server runs belongs to
+[groovemap-music/deployment](https://github.com/groovemap-music/deployment). SQL/PGQ stays
+removed (see [the removal note](sql-pgq-removal.md)): nothing declares a property graph or
+queries one on PostgreSQL 19.
+
+To move the engine pin, change the base digest in the `Justfile` and the Dockerfile (and, for a
+pgvector release, its tag and commit) together with the guards in
+[`scripts/check-repository.py`](../scripts/check-repository.py) and
+`tests/test_container_contract.py`, and run the tier. A new PostgreSQL major or pgvector
+version also changes the engine assertion in the integration suite. Keep the pins in step with
+the `groovemap-music/postgres` release GrooveMap runs.
 
 ## Neo4j media schema
 
@@ -658,7 +677,7 @@ Measured on 300,000 rows, 25 sources, 30 runs each: 0.428 ms with the narrow ind
 endpoint index, same rows, and the plan is an index scan with `source_mbid = ...` as its condition. No
 consumer repository looks a relationship up by `source_mbid` alone today (the sixteen `graph.mb_rel_*` views filter on the
 endpoint-type pair first), and bringing the narrow index back would cost 32 B per row for no measured gain.
-The skip scan needs PostgreSQL 18 or later; the PostgreSQL 19 advisory tier carries it too. Revisit with a
+The skip scan needs PostgreSQL 18 or later; the PostgreSQL 19 integration tier carries it. Revisit with a
 narrow index if a reader on an older engine needs the bare lookup.
 
 The measurement that follows predates the constraint's retirement. Measured on PostgreSQL 18
@@ -3543,8 +3562,7 @@ conditions, so a server missing either one still gets a working schema:
   actually fails, and only the trigram indexes built on it check `pg_extension` first (see Graph
   schema above). `vector`'s `.control` file carries no such line, so installing it — not merely
   using it once installed — needs a superuser connection regardless of ordinary schema
-  privileges, and the required PostgreSQL 18 integration tier runs the bare official image, where
-  it is not even available. Attempting `CREATE EXTENSION` unconditionally and letting either case
+  privileges, and a server on the bare official image does not even have it available. Attempting `CREATE EXTENSION` unconditionally and letting either case
   fail would count as a failed schema statement and fail the whole initializer
   (`_schema_succeeded` in `initializer.py`), so `_apply_vector_schema` in
   [`src/groovemap_schema/postgres.py`](../src/groovemap_schema/postgres.py) checks this gate in
@@ -3665,7 +3683,7 @@ rows, throughput dropping from roughly 50k tuples/minute to roughly 15–18k. Un
 measured numbers land here (a link will follow once that bead publishes them), an operator
 building or rebuilding over the full current catalog should raise `maintenance_work_mem` to at
 least ~4.5 GB, and size the build host's `/dev/shm` (or Docker's `--shm-size`) to at least that
-much — the same reason the PostgreSQL 19 integration tier's own `POSTGRES_INTEGRATION_SHM_SIZE`
+much — the same reason the integration tier's own `POSTGRES_INTEGRATION_SHM_SIZE`
 tracks its own, much smaller, test-only `maintenance_work_mem` below. `build_artist_embeddings_index`
 and `build_artist_embeddings_version_index` (both below) keep `2GB` as their code *default*
 regardless — that default only ever matches ADR 0013's own documented figure, never a
@@ -3727,7 +3745,7 @@ asyncio.run(main())
 The `maintenance_work_mem` keyword argument exists so a resource-bound test host can exercise
 this exact function — the real `SET` / `CREATE INDEX` (or `REINDEX`) / `RESET` sequence, not a
 stand-in — against a small synthetic fixture without requesting a 2 GB ceiling from a shared CI
-container; the PostgreSQL 19 integration tier does exactly that (see "Integration tiers" above for
+container; the integration tier does exactly that (see "Integration tiers" above for
 the matching `POSTGRES_INTEGRATION_SHM_SIZE`, since a parallel HNSW build needs `/dev/shm` at least
 as large as whatever `maintenance_work_mem` it runs with). Every production and operator call
 uses the default.
@@ -3987,7 +4005,7 @@ All three helpers retain the `_valid_model_version` guard for textual references
 
 On 2026-10-02, `scripts/measure-artist-similarity-storage.py` loaded **1,000,000 synthetic
 artists at K=50** into a fresh disposable PostgreSQL **19beta3**, aarch64 Alpine container
-(the pinned `just test-integration-pg19` image with pgvector 0.8.6). Artist and neighbour ids
+(the then-current beta tier's locally built image, with pgvector 0.8.6). Artist and neighbour ids
 are seven-digit synthetic strings; scores are `real` arrays. The script vacuums/analyzes
 before measuring. No Discogs or MusicBrainz data is read or exported.
 
@@ -4007,7 +4025,7 @@ or dead tuples. Actual identifiers and score values can change compression and s
 Reproduce only against a fresh disposable test database, with its DSN supplied through
 `SIMILARITY_STORAGE_TEST_DSN` and `PYTHONPATH=src`, then run the script via `uv run python`.
 The script refuses an existing similarity schema and prints only scalar measurements.
-Explicit `just test-integration-pg19` exercises generated ids, cardinality/K checks, cascade
+`just test-integration` exercises generated ids, cardinality/K checks, cascade
 retirement, one-current enforcement, and failed-publication rollback. `just check` excludes
 integration tests and never applies a schema to a live database.
 
