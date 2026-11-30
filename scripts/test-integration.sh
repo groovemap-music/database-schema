@@ -4,16 +4,16 @@ set -euo pipefail
 suffix="$$"
 postgres_container="${POSTGRES_INTEGRATION_CONTAINER:-groovemap-schema-postgres-${suffix}}"
 neo4j_container="${NEO4J_INTEGRATION_CONTAINER:-groovemap-schema-neo4j-${suffix}}"
-postgres_image="${POSTGRES_INTEGRATION_IMAGE:-postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2}"
+# PostgreSQL 19.0 with pgvector, built locally by `just test-integration` from the
+# digest-pinned official image; see scripts/postgres-pgvector.Dockerfile.
+postgres_image="${POSTGRES_INTEGRATION_IMAGE:-database-schema-postgres19-pgvector:local}"
 neo4j_image="${NEO4J_INTEGRATION_IMAGE:-neo4j:2026-community@sha256:dbc377fb9cd8fe8dabc19d3041b197d5ca0ef8bae514cea175b8df265e5b7a76}"
 password="${SCHEMA_INTEGRATION_PASSWORD:-integration-test-password}"
-# Docker's own default (64 MB) is fine for the PG18 tier, which never builds an
-# HNSW index. The PG19 tier raises maintenance_work_mem for a small synthetic
-# HNSW build (see docs/architecture.md, "Building the artist HNSW index") and
-# a parallel index build needs /dev/shm at least as large as that setting, so
-# `just test-integration-pg19` overrides this to fit its own, much smaller,
-# test-only maintenance_work_mem rather than Docker's default.
-postgres_shm_size="${POSTGRES_INTEGRATION_SHM_SIZE:-64m}"
+# The suite builds a small synthetic HNSW index (see docs/architecture.md, "Building the
+# artist HNSW index"), and a parallel index build needs /dev/shm at least as large as
+# maintenance_work_mem, so this raises Docker's 64 MB default: modestly, to fit the test's
+# own maintenance_work_mem, not the ~2 GB ADR 0013 documents for production.
+postgres_shm_size="${POSTGRES_INTEGRATION_SHM_SIZE:-256m}"
 
 cleanup() {
     docker rm --force --volumes "${postgres_container}" "${neo4j_container}" >/dev/null 2>&1 || true

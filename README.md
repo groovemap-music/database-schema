@@ -19,7 +19,7 @@ orchestration.
 mise install          # pins python, uv, just, and gitleaks
 just setup            # installs dependencies from the lockfile
 just check            # the full gate; never touches a live database
-just test-integration # needs Docker; real PostgreSQL 18 and Neo4j
+just test-integration # needs Docker; real PostgreSQL 19 and Neo4j
 ```
 
 The installed command has a local-only help and version surface that does not contact a
@@ -40,8 +40,7 @@ dependency.
 | --- | --- |
 | `just check` | Formatting, lint, type checking, coverage, compatibility and repository checks, package/install verification, license checks, secret scanning, and a non-mutating version-bump preview |
 | `just test`, `just build`, `just install-check` | Individual pieces of `just check` |
-| `just test-integration` | Required tier. Starts disposable, loopback-only PostgreSQL 18 and Neo4j containers |
-| `just test-integration-pg19` | Advisory tier. Same script and Neo4j image against a digest-pinned PostgreSQL 19 beta |
+| `just test-integration` | Required tier. Starts disposable, loopback-only PostgreSQL 19 (with pgvector) and Neo4j containers |
 | `just image` | Builds and verifies the local one-shot image |
 | `just release-dry-run` | `just check` plus release-artifact validation |
 | `just audit` | Network vulnerability audit; outside the fast gate on purpose |
@@ -50,12 +49,11 @@ dependency.
 rules. It never connects to or mutates a live database. Schema application, version changes
 (`just bump`), tagging, and publishing are separate operations.
 
-The integration tiers apply both production schema initializers twice, compare the schema
-catalogs after each pass, and prove sentinel data survives. The containers and their volumes
-are removed on exit. The required tier must pass for a change to merge. CI runs it through the
-shared reusable workflow, and runs the advisory tier as a separate, non-blocking job. See the
-[integration tiers](docs/architecture.md#integration-tiers) for what each proves and how the
-beta tier is promoted at PostgreSQL 19 general availability.
+The integration tier applies both production schema initializers twice, compares the schema
+catalogs after each pass, and proves sentinel data survives. The containers and their volumes
+are removed on exit. It must pass for a change to merge, and CI runs it through the shared
+reusable workflow. See the [integration tiers](docs/architecture.md#integration-tiers) for the
+engine it pins and what it proves.
 
 ## What the initializer builds
 

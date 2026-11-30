@@ -95,9 +95,9 @@ instead of step 2's `OWNER`.
 
 ### Required PostgreSQL version
 
-PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18; the required
-integration tier runs PostgreSQL 18 and the stack pins 18. PostgreSQL 19 is exercised by an
-advisory tier only.
+PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18. The required
+integration tier runs PostgreSQL 19.0 with pgvector 0.8.7; no tier runs PostgreSQL 18 (see
+[integration tiers](architecture.md#integration-tiers)).
 
 ### Connection budget
 

@@ -137,53 +137,63 @@ for forbidden in (
     require(forbidden not in ci.lower(), f"CI retains obsolete private-library credential configuration: {forbidden}")
 ci_jobs = ci.split("jobs:\n", 1)[1]
 require(
-    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required", "postgres-19-beta"],
-    "CI must expose exactly the required caller job and the advisory PostgreSQL 19 beta tier",
-)
-required_job, advisory_job = ci_jobs.split("  postgres-19-beta:\n", 1)
-require(
-    "integration-command: just test-integration\n" in required_job,
-    "the required caller job must keep the PostgreSQL 18 tier as its integration gate",
-)
-require("continue-on-error" not in required_job, "the required caller job must fail the workflow")
-require(
-    "run: just test-integration-pg19" in advisory_job,
-    "the PostgreSQL 19 beta tier must run the parameterized integration recipe",
+    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required"],
+    "CI must expose exactly the required caller job: there is one integration tier and it blocks",
 )
 require(
-    "continue-on-error: true" in advisory_job,
-    "the PostgreSQL 19 beta tier stays advisory until PostgreSQL 19 general availability",
+    "integration-command: just test-integration\n" in ci_jobs,
+    "the required caller job must run the integration tier as its integration gate",
 )
+require("continue-on-error" not in ci, "the integration gate must fail the workflow")
 
 justfile = (ROOT / "Justfile").read_text()
-PG19_BASE_IMAGE = "postgres:19beta3-alpine@sha256:b1692e50613a21e61c424859f943b9e193ae73e5a8c68abd5382dfb235bf15fc"
-PG19_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
+integration_script = (ROOT / "scripts/test-integration.sh").read_text()
+POSTGRES_BASE_IMAGE = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
+POSTGRES_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
 require(
-    f"POSTGRES_BASE_IMAGE={PG19_BASE_IMAGE}" in justfile,
-    "the PostgreSQL 19 beta tier must pin its engine image by digest",
+    f'postgres_image="${{POSTGRES_INTEGRATION_IMAGE:-{POSTGRES_LOCAL_IMAGE}}}"' in integration_script,
+    "the integration tier must default to the locally built pgvector image, never a registry reference",
 )
-require(
-    "--file scripts/postgres19-pgvector.Dockerfile" in justfile,
-    "the PostgreSQL 19 beta tier must build its pgvector-enabled image from the test-tooling Dockerfile",
-)
-require(
-    f"POSTGRES_INTEGRATION_IMAGE={PG19_LOCAL_IMAGE}" in justfile,
-    "the PostgreSQL 19 beta tier must run against the locally built pgvector image, never a registry reference",
-)
-require(
-    "NEO4J_INTEGRATION_IMAGE" not in justfile,
-    "the PostgreSQL 19 beta tier must reuse the shared Neo4j image",
-)
-
-pgvector_dockerfile = (ROOT / "scripts/postgres19-pgvector.Dockerfile").read_text()
 for fragment in (
-    f"ARG POSTGRES_BASE_IMAGE={PG19_BASE_IMAGE}",
+    'postgres_shm_size="${POSTGRES_INTEGRATION_SHM_SIZE:-256m}"',
+    '--shm-size "${postgres_shm_size}"',
+):
+    require(fragment in integration_script, f"the integration script is missing {fragment}")
+test_integration_recipe = (
+    "\ntest-integration:\n"
+    "    docker build \\\n"
+    f"        --build-arg POSTGRES_BASE_IMAGE={POSTGRES_BASE_IMAGE} \\\n"
+    "        --file scripts/postgres-pgvector.Dockerfile \\\n"
+    f"        --tag {POSTGRES_LOCAL_IMAGE} \\\n"
+    "        .\n"
+    "    bash scripts/test-integration.sh\n\n"
+)
+require(
+    test_integration_recipe in justfile,
+    "just test-integration must build pgvector onto the digest-pinned PostgreSQL 19 image, then run the shared script",
+)
+pgvector_dockerfile = (ROOT / "scripts/postgres-pgvector.Dockerfile").read_text()
+for fragment in (
+    f"ARG POSTGRES_BASE_IMAGE={POSTGRES_BASE_IMAGE}",
     "FROM ${POSTGRES_BASE_IMAGE}",
+    "ARG PGVECTOR_VERSION=v0.8.7",
+    "ARG PGVECTOR_COMMIT=f37c13f68b57d2c3472b2214fbcff699d6d34876",
     '--branch "${PGVECTOR_VERSION}"',
+    'test "$(git -C /tmp/pgvector rev-parse HEAD)" = "${PGVECTOR_COMMIT}"',
     "https://github.com/pgvector/pgvector.git",
     "apk del .build-deps",
 ):
     require(fragment in pgvector_dockerfile, f"pgvector test image is missing {fragment}")
+for name, text in (("Justfile", justfile), ("ci.yml", ci)):
+    require("_INTEGRATION_IMAGE" not in text, f"{name} must not override the integration tier's pinned engine images")
+for name, text in (("Justfile", justfile), ("ci.yml", ci), ("test-integration.sh", integration_script)):
+    for retired in ("19beta", "test-integration-pg19", "postgres:18"):
+        require(retired not in text, f"{name} retains the retired integration tiers: {retired}")
+require(
+    "async def test_the_integration_engine_is_postgresql_19_with_pgvector()"
+    in (ROOT / "tests/integration/test_real_schema_idempotence.py").read_text(),
+    "the integration suite must fail, not skip, on an engine without PostgreSQL 19 and pgvector",
+)
 
 require(re.search(r'on:\s*\n  push:\s*\n    tags: \["v\*"\]', release) is not None, "release must be restricted to pushed version tags")
 for fragment in (
@@ -228,8 +238,8 @@ readme = (ROOT / "README.md").read_text()
 docs_index = (ROOT / "docs/README.md").read_text()
 contracts_readme = (ROOT / "contracts/README.md").read_text()
 require("docs/README.md" in readme, "README must link the repository documentation index")
-for tier in ("just test-integration", "just test-integration-pg19"):
-    require(tier in readme, f"README must name both integration tiers: {tier}")
+require("just test-integration" in readme, "README must name the integration tier")
+require("test-integration-pg19" not in readme, "README must not name the retired PostgreSQL 19 beta tier")
 require("architecture.md" in docs_index and "runtime-configuration.md" in docs_index, "documentation index is incomplete")
 for stale in ("SimplicityGuy", "schema-init"):
     require(stale not in readme and stale not in docs_index, f"published repository docs retain stale name: {stale}")
