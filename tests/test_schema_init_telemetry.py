@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from common import runtime_metrics
 from common import telemetry as runtime_telemetry
 from common.tracing import db_span
 from opentelemetry.sdk.metrics import MeterProvider
@@ -107,6 +108,18 @@ def _duration_attribute_sets(metrics_data: Any) -> set[tuple[tuple[str, Any], ..
     return attribute_sets
 
 
+def _bucket_bounds(metrics_data: Any, name: str) -> list[tuple[tuple[float, ...], tuple[int, ...]]]:
+    """Return (explicit_bounds, bucket_counts) for every data point of one histogram."""
+    return [
+        (tuple(point.explicit_bounds), tuple(point.bucket_counts))
+        for resource_metrics in metrics_data.resource_metrics
+        for scope_metrics in resource_metrics.scope_metrics
+        for metric in scope_metrics.metrics
+        if metric.name == name
+        for point in metric.data.data_points
+    ]
+
+
 @pytest.mark.asyncio
 async def test_metrics_flow_with_tracing_off_on_success_and_failure(
     in_memory_metrics: tuple[InMemoryMetricReader, InMemorySpanExporter],
@@ -132,6 +145,21 @@ async def test_metrics_flow_with_tracing_off_on_success_and_failure(
     assert (("outcome", "success"), ("store", "postgresql")) in success_attributes
     assert (("outcome", "success"), ("store", "neo4j")) in success_attributes
     assert (("outcome", "success"), ("store", "all")) in success_attributes
+
+    # The runtime's pool and driver record these two in seconds through the provider this
+    # service installs. The SDK's default boundaries start at 0, 5, 10 and would put a 30 ms
+    # sample in the first bucket; it has to land in the (0.025, 0.05] one. The drivers are
+    # mocked here, so record through the runtime functions they call.
+    runtime_metrics.record_db_operation("postgresql", "session", 0.03)
+    runtime_metrics.record_pool_wait("postgresql", 0.03)
+    metrics_data = reader.get_metrics_data()
+    for name in ("db.client.operation.duration", "db.client.connection.wait_time"):
+        points = _bucket_bounds(metrics_data, name)
+        assert points, f"{name} was not exported"
+        for bounds, counts in points:
+            index = bounds.index(0.05)
+            assert bounds[index - 1] == 0.025
+            assert counts[index] == 1, f"{name}: a 30 ms sample must land in the le=0.05 bucket"
 
     # Run 2, same provider: PostgreSQL fails -- the failure outcome must be recorded too, for
     # both the failing store and the overall run.

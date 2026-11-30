@@ -62,7 +62,7 @@ allow-direct-references = true
 exclude-newer = "7 days"
 
 [tool.uv.sources]
-groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "e5d5ad620b22db7f92143f6a6f7228ecadb8aecf" }
+groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "c440b6f8c23850ab20eb2851d4603cb63a58ce91" }
 
 [tool.ruff]
 line-length = 150
