@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 from datetime import date
 from typing import Any
 from uuid import uuid4
@@ -190,8 +191,7 @@ EXPECTED_MUSICBRAINZ_INDEXES = {
     ("musicbrainz", "releases", "idx_mb_releases_release_group_mbid"),
 }
 
-# Native identity keys rely on the engine's built-in uuidv7(), which both the required
-# PostgreSQL 18 tier and the advisory PostgreSQL 19 beta tier must render identically.
+# Native identity keys rely on the engine's built-in uuidv7().
 EXPECTED_UUIDV7_DEFAULTS = {
     ("public", "artifacts", "id"),
     ("public", "catalog_item_moves", "id"),
@@ -549,12 +549,26 @@ async def server_version_num() -> int:
 async def vector_extension_present() -> bool:
     """Return whether `vector` is installed on this engine.
 
-    The required PostgreSQL 18 tier runs the bare official image and never has
-    it; the advisory PostgreSQL 19 tier's local image layers pgvector onto it
-    (see `just test-integration-pg19`) and always does.
+    The integration tier's engine always has it:
+    `test_the_integration_engine_is_postgresql_19_with_pgvector` fails the suite
+    otherwise, so no scenario gated on this can skip unnoticed.
     """
     rows = await postgres_rows("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = %s)", (VECTOR_EXTENSION,))
     return bool(rows[0][0])
+
+
+@pytest.mark.asyncio
+async def test_the_integration_engine_is_postgresql_19_with_pgvector() -> None:
+    """The merge gate runs the production engine: PostgreSQL 19 GA with pgvector.
+
+    The pgvector scenarios skip on a server without the extension, so without
+    this assertion an engine that lost it would still pass the tier.
+    """
+    await apply_schema()  # creates the database, so this test stands alone on a fresh server
+    release = str((await postgres_rows("SELECT current_setting('server_version')"))[0][0])
+    assert re.match(r"19\.\d+", release), f"the integration tier must run a released PostgreSQL 19, not {release}"
+    rows = await postgres_rows("SELECT extversion FROM pg_extension WHERE extname = %s", (VECTOR_EXTENSION,))
+    assert rows == [("0.8.7",)], f"the integration tier must install pgvector 0.8.7, found {rows}"
 
 
 async def artist_embeddings_primary_key() -> list[str]:
@@ -608,7 +622,7 @@ async def assert_the_embedding_pipeline_role_matches_the_server() -> None:
     """Assert the pipeline role's grants match the ADR 0013 amendment exactly.
 
     `CREATEROLE` is always available to the integration credential, so the
-    role exists on both tiers; only its grant on `artist_embeddings` (and the
+    role exists with or without pgvector; only its grant on `artist_embeddings` (and the
     table itself) depends on pgvector.
     """
     role_rows = await postgres_rows("SELECT rolcanlogin FROM pg_roles WHERE rolname = %s", (EMBEDDING_PIPELINE_ROLE,))
@@ -625,7 +639,7 @@ async def assert_the_embedding_pipeline_role_matches_the_server() -> None:
 
     # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally
     # (see the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so this
-    # grant, unlike the one on `artist_embeddings` below, holds on both tiers.
+    # grant, unlike the one on `artist_embeddings` below, holds with or without pgvector.
     for table in ("public.artist_similar_artists", "public.artist_embedding_releases"):
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             similarity_rows = await postgres_rows("SELECT has_table_privilege(%s, %s, %s)", (EMBEDDING_PIPELINE_ROLE, table, privilege))
@@ -882,17 +896,13 @@ async def test_purge_vetoed_is_added_to_a_latch_that_predates_it_and_old_loaders
 
 
 # ── The artist embeddings HNSW index and its build procedure (ADR 0013) ──────
-# Runs on both tiers, but only the advisory PostgreSQL 19 tier has pgvector
-# (see `just test-integration-pg19`): the required PostgreSQL 18 tier proves
-# the build procedure itself is a correct no-op without the extension,
-# matching how `assert_the_artist_embeddings_table_matches_the_server` treats
-# the table it indexes.
+# The integration tier has pgvector, so these build real indexes.
 
 _HNSW_FIXTURE_MODEL_VERSION = "gm-database-schema-lhp2.3-integration-fixture"
 _HNSW_FIXTURE_ROW_COUNT = 5000
 _HNSW_FIXTURE_DIMENSIONS = 128
-# Comfortably below `POSTGRES_INTEGRATION_SHM_SIZE=256m` (see `just
-# test-integration-pg19`) and far below the ~2 GB ADR 0013 documents for
+# Comfortably below the 256m shared memory `scripts/test-integration.sh` gives the
+# container, and far below the ~2 GB ADR 0013 documents for
 # production -- this fixture is a few thousand rows, not millions.
 _HNSW_FIXTURE_MAINTENANCE_WORK_MEM = "64MB"
 
@@ -938,11 +948,10 @@ async def hnsw_index_definition() -> str | None:
 
 @pytest.mark.asyncio
 async def test_build_artist_embeddings_index_is_guarded_on_the_extension() -> None:
-    """`build_artist_embeddings_index` is a correct no-op without pgvector.
+    """`build_artist_embeddings_index` follows what the server offers.
 
-    Mirrors `assert_the_artist_embeddings_table_matches_the_server`'s split:
-    the required PostgreSQL 18 tier proves the guard closes; the advisory
-    PostgreSQL 19 tier (which has pgvector) proves the rest below.
+    It builds the index where pgvector is installed, which the integration tier
+    proves, and is a no-op without it, which only the unit tests cover now.
     """
     await apply_schema()
     connection = await psycopg.AsyncConnection.connect(**initializer._postgres_connection_params())
@@ -963,15 +972,14 @@ async def test_build_artist_embeddings_index_is_guarded_on_the_extension() -> No
 async def test_build_artist_embeddings_index_builds_a_usable_hnsw_index() -> None:
     """The operator procedure builds an index the planner actually uses.
 
-    Advisory PostgreSQL 19 tier only -- pgvector is not on the required
-    PostgreSQL 18 tier's bare official image. Builds the index over a
+    Builds the index over a
     synthetic fixture with `maintenance_work_mem` raised only for the build
     (never a standing setting, per ADR 0013), then asserts the planner picks
     it for a plain `ORDER BY ... LIMIT k` nearest-neighbour query -- the shape
     the ADR's similar-artist retrieval use runs.
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; this scenario only exists when it is available")
+        pytest.skip("pgvector is not installed on this engine; this scenario only exists when it is available")
     await apply_schema()
 
     connection = await psycopg.AsyncConnection.connect(**initializer._postgres_connection_params())
@@ -1042,7 +1050,7 @@ async def test_build_artist_embeddings_index_rebuild_true_actually_rebuilds() ->
     the raise happened on, not merely on a fresh one.
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; this scenario only exists when it is available")
+        pytest.skip("pgvector is not installed on this engine; this scenario only exists when it is available")
     await apply_schema()
 
     connection = await psycopg.AsyncConnection.connect(**initializer._postgres_connection_params())
@@ -1072,8 +1080,7 @@ async def test_build_artist_embeddings_index_rebuild_true_actually_rebuilds() ->
 
 # ── Per-model_version partial HNSW indexes (ADR 0013 follow-on, gm-database-schema-19g5) ──
 # See docs/architecture.md, "Serving kNN through the monthly refresh: per-version partial
-# indexes". Advisory PostgreSQL 19 tier only, same as every other HNSW scenario above --
-# pgvector is not on the required PostgreSQL 18 tier's bare official image.
+# indexes". Needs pgvector, like every other HNSW scenario above.
 
 _VERSION_INDEX_FIXTURE_ROW_COUNT = 2000
 _VERSION_INDEX_FIXTURE_MAINTENANCE_WORK_MEM = "64MB"
@@ -1156,7 +1163,7 @@ async def test_build_artist_embeddings_version_index_serves_knn_without_an_index
     and rows exactly as they were.
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; this scenario only exists when it is available")
+        pytest.skip("pgvector is not installed on this engine; this scenario only exists when it is available")
     await apply_schema()
 
     connection = await psycopg.AsyncConnection.connect(**initializer._postgres_connection_params())
@@ -1319,8 +1326,7 @@ async def test_derived_refresh_job_keys_claim_locks_and_repeated_initialization(
 # ── Precomputed similar-artist lists and the embedding-release pointer (D serving mode) ──
 # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally (see
 # the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so -- unlike the
-# HNSW sections above -- these tests need no pgvector gate and run identically on both the
-# required PostgreSQL 18 tier and the advisory PostgreSQL 19 tier.
+# HNSW sections above -- these tests need no pgvector gate.
 
 _SIMILARITY_FIXTURE_SOURCE_DUMP_DATE = date(2026, 9, 1)
 
@@ -2756,7 +2762,7 @@ async def test_two_searches_in_one_transaction_do_not_pollute_each_other() -> No
         await connection.commit()
 
 
-# ── The artist embedding table's exact cosine ordering (PG19 tier only) ──────
+# ── The artist embedding table's exact cosine ordering (needs pgvector) ──────
 
 
 def _halfvec_literal(active: dict[int, float], dims: int = 128) -> str:
@@ -2776,7 +2782,7 @@ async def test_the_artist_embeddings_table_orders_rows_by_exact_cosine_distance(
     """
     await apply_schema()
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; see the absence assertion in the idempotence test")
+        pytest.skip("pgvector is not installed on this engine; see the absence assertion in the idempotence test")
 
     marker = f"cosine-order-{uuid4().hex}"
     near, mid, far = f"{marker}-near", f"{marker}-mid", f"{marker}-far"
@@ -2819,7 +2825,7 @@ async def test_the_artist_embeddings_table_orders_rows_by_exact_cosine_distance(
     assert ordered == [(near,), (mid,), (far,)]
 
 
-# ── "available but not superuser" (PG19 tier only) ────────────────────────────
+# ── "available but not superuser" (needs pgvector) ────────────────────────────
 
 
 async def _rows_in(database: str, query: str, parameters: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
@@ -2844,7 +2850,7 @@ async def test_available_but_not_superuser_skips_the_extension_with_zero_failure
     file).
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; this scenario only exists when it is available")
+        pytest.skip("pgvector is not installed on this engine; this scenario only exists when it is available")
 
     admin_params = initializer._postgres_connection_params()
     role = f"embed_test_nonsuper_{uuid4().hex[:12]}"
@@ -2903,7 +2909,7 @@ async def test_available_but_not_superuser_skips_the_extension_with_zero_failure
         await admin_connection.close()
 
 
-# ── "already installed" ignores superuser (PG19 tier only) ───────────────────
+# ── "already installed" ignores superuser (needs pgvector) ───────────────────
 
 
 @pytest.mark.asyncio
@@ -2921,7 +2927,7 @@ async def test_already_installed_creates_artist_embeddings_for_a_non_superuser_t
     this is the real-engine proof.
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; this scenario only exists when it is available")
+        pytest.skip("pgvector is not installed on this engine; this scenario only exists when it is available")
 
     admin_params = initializer._postgres_connection_params()
     role = f"embed_test_installed_{uuid4().hex[:12]}"
@@ -3061,7 +3067,7 @@ async def test_embedding_pipeline_login_can_write_artist_embeddings_when_public_
     Re-running schema-init must leave that working (idempotence).
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; artist_embeddings only exists with the vector extension")
+        pytest.skip("pgvector is not installed on this engine; artist_embeddings only exists with the vector extension")
 
     database, login, password, admin_database_params = await _initialised_database_without_public_usage()
     artist = f"embed-public-usage-{uuid4().hex[:12]}"
@@ -3120,7 +3126,7 @@ async def test_definer_routines_in_public_are_closed_to_the_login_but_the_owner_
     - re-running schema-init leaves the closed state unchanged (a no-op).
     """
     if not await vector_extension_present():
-        pytest.skip("pgvector is not installed on this tier; the ledger routines only exist with the vector extension")
+        pytest.skip("pgvector is not installed on this engine; the ledger routines only exist with the vector extension")
 
     database, login, password, admin_database_params = await _initialised_database_without_public_usage()
     admin_user = admin_database_params["user"]

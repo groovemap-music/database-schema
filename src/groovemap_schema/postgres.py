@@ -387,7 +387,7 @@ _USER_TABLES: list[tuple[str, str]] = [
     #
     # GrooveMap mints its own UUID version 7 identifiers for five entities and
     # demotes every provider identifier to evidence in `provider_aliases`.
-    # Deployment pins PostgreSQL 18, so `uuidv7()` is a standard facility and no
+    # PostgreSQL 18 or newer is required, so `uuidv7()` is a standard facility and no
     # application-side identifier library is introduced.  These tables are
     # declared after `users`, `user_collections`, and `user_wantlists` because
     # they reference them.
@@ -8673,8 +8673,8 @@ _ARTIST_SIMILARITY_STATEMENTS: list[tuple[str, str]] = [
 #   indexes built on it check `pg_extension` first. `vector`'s `.control` file
 #   carries no such line, so installing it (unlike using it once installed)
 #   needs a superuser connection regardless of ordinary schema privileges —
-#   and the required PostgreSQL 18 integration tier runs the bare official
-#   image, where it is not even available. Attempting `CREATE EXTENSION`
+#   and a server on the bare official image does not even have it available.
+#   Attempting `CREATE EXTENSION`
 #   unconditionally and letting either case fail would count as a failed
 #   schema statement and fail the whole initializer (see `_schema_succeeded`
 #   in `initializer.py`), so this gate has three states rather than two:

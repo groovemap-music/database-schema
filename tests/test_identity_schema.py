@@ -533,7 +533,7 @@ class TestCatalogItems:
         assert "CREATE TABLE IF NOT EXISTS catalog_items" in _user_tables()["catalog_items table"]
 
     def test_primary_key_defaults_to_uuidv7(self) -> None:
-        """PostgreSQL 18 is pinned, so uuidv7() is a standard facility."""
+        """PostgreSQL 18 or newer is required, so uuidv7() is a standard facility."""
         stmt = _user_tables()["catalog_items table"]
         assert "id         UUID PRIMARY KEY DEFAULT uuidv7()" in stmt
 
