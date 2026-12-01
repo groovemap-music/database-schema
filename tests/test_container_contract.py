@@ -62,6 +62,24 @@ def test_local_image_name_matches_repository() -> None:
     assert "check-image-metadata.py" in script
 
 
+def test_isolated_docker_config_keeps_operator_cli_plugins_and_no_credentials() -> None:
+    script = (ROOT / "scripts" / "build-image.sh").read_text()
+    # An empty --config hides ~/.docker/cli-plugins from docker, so buildx vanishes and the
+    # build silently falls back to the legacy builder. The isolated config must point at it.
+    assert '"cliPluginsExtraDirs": [sys.argv[2]]' in script
+    assert 'operator_docker_config="${DOCKER_CONFIG:-${HOME}/.docker}"' in script
+    assert '"${operator_docker_config}/cli-plugins"' in script
+    # Only plugin discovery is passed through: no credential store, auths or copied config.
+    assert '"credsStore"' not in script
+    assert '"credHelpers"' not in script
+    assert '"auths"' not in script
+    assert 'docker --config "${docker_config}" buildx version' in script
+    # The real build goes through buildx and loads the image into the local daemon.
+    assert "buildx build --load \\" in script
+    assert "--tag database-schema:local" in script
+    assert 'docker --config "${docker_config}" build ' not in script
+
+
 def _image_source_repository(tmp_path: Path) -> Path:
     repository = tmp_path / "repository"
     scripts = repository / "scripts"
