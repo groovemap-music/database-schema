@@ -108,6 +108,22 @@ def _duration_attribute_sets(metrics_data: Any) -> set[tuple[tuple[str, Any], ..
     return attribute_sets
 
 
+def _histogram_points(metrics_data: Any, name: str) -> dict[tuple[tuple[str, Any], ...], tuple[tuple[float, ...], tuple[int, ...]]]:
+    """Map each data point of one histogram, by its sorted attributes, to (explicit_bounds, bucket_counts)."""
+    points: dict[tuple[tuple[str, Any], ...], tuple[tuple[float, ...], tuple[int, ...]]] = {}
+    for resource_metrics in metrics_data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name != name:
+                    continue
+                for point in metric.data.data_points:
+                    points[tuple(sorted(point.attributes.items()))] = (
+                        tuple(point.explicit_bounds),
+                        tuple(point.bucket_counts),
+                    )
+    return points
+
+
 def _bucket_bounds(metrics_data: Any, name: str) -> list[tuple[tuple[float, ...], tuple[int, ...]]]:
     """Return (explicit_bounds, bucket_counts) for every data point of one histogram."""
     return [
@@ -145,6 +161,17 @@ async def test_metrics_flow_with_tracing_off_on_success_and_failure(
     assert (("outcome", "success"), ("store", "postgresql")) in success_attributes
     assert (("outcome", "success"), ("store", "neo4j")) in success_attributes
     assert (("outcome", "success"), ("store", "all")) in success_attributes
+
+    # groovemap.schema_init.duration is in seconds: the SDK's default boundaries (0, 5, 10 ...)
+    # would put a 30 ms run in the first bucket. It has to land in (0.025, 0.05] instead.
+    key = (("outcome", "success"), ("store", "postgresql"))
+    before = _histogram_points(reader.get_metrics_data(), DURATION_METRIC)[key]
+    initializer._record_schema_init_duration("postgresql", "success", 0.03)
+    bounds, counts = _histogram_points(reader.get_metrics_data(), DURATION_METRIC)[key]
+    index = bounds.index(0.05)
+    assert bounds[index - 1] == 0.025
+    assert counts[index] - before[1][index] == 1, "a 30 ms schema_init sample must land in the le=0.05 bucket"
+    assert sum(counts) - sum(before[1]) == 1
 
     # The runtime's pool and driver record these two in seconds through the provider this
     # service installs. The SDK's default boundaries start at 0, 5, 10 and would put a 30 ms

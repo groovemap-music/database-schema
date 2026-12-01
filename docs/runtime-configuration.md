@@ -179,10 +179,10 @@ shutdown force-flushes the tracer provider and then the meter provider.
 | `groovemap.runtime.event_loop.lag` | histogram, seconds | none | the event-loop monitor, sampled once a second |
 | `process.*` and `cpython.gc.*` | observable counters and gauges | see the runtime contract | the runtime's process view, installed by `setup_telemetry` |
 
-`db.client.operation.duration` and `db.client.connection.wait_time` use the runtime's
-seconds-scale bucket boundaries, 0.1 ms to 60 s. A longer observation, such as the session
-around a long index build or migration, is counted in the `+Inf` bucket; the histogram's count
-and sum stay exact. `groovemap.schema_init.duration` carries the SDK's default boundaries.
+`db.client.operation.duration` and `db.client.operation.duration`, `db.client.connection.wait_time` and `groovemap.schema_init.duration`
+use the runtime's seconds-scale bucket boundaries, 0.1 ms to 60 s. A longer observation, such as the
+session around a long index build or migration, is counted in the `+Inf` bucket; the histogram's count
+and sum stay exact.
 
 The process view covers CPU time and utilization, resident and virtual memory, thread count,
 open file descriptors, context switches, and garbage collection. It is process-scoped only: no
