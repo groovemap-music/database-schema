@@ -8,10 +8,6 @@ All notable changes to the GrooveMap database schema will be documented here.
 
 `groovemap-runtime` moves from python-libraries `e5d5ad6` to `c440b6f`. Operators see one change: schema-init's `db.client.operation.duration` and `db.client.connection.wait_time` histograms now have seconds-scale buckets (0.1 ms to 60 s) instead of the OpenTelemetry millisecond-scale defaults, which put nearly every observation in the first bucket. Metric names, units and attributes are unchanged. The `le` values change, so a query or alert that names an old `le` value must be updated, and percentiles over a window that spans the upgrade mix the two layouts. An operation longer than 60 s is counted in `+Inf`. The rest of the range changes `AsyncBatchEngine` and the agent tools, which schema-init does not use; the PostgreSQL pool, Neo4j driver and health probes are unchanged. No schema, configuration or manual step changes.
 
-### Fix
-
-- **deps**: give the runtime's database duration histograms seconds-scale buckets
-
 ## v0.16.1 (2026-11-15)
 
 ### Release notes
