@@ -11,8 +11,10 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CI_REVISION = "dbf22ed83d486e9484fc8c6385c7c3e5995700e4"
-RELEASE_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
+CI_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+RELEASE_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+SUPERSEDED_CI_REVISION = "dbf22ed83d486e9484fc8c6385c7c3e5995700e4"
+SUPERSEDED_RELEASE_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
 
 
 def indexed_fixture(root: Path) -> None:
@@ -40,11 +42,11 @@ def indexed_fixture(root: Path) -> None:
 @pytest.mark.parametrize(
     ("workflow_name", "before", "after", "expected_valid"),
     [
-        pytest.param("ci.yml", CI_REVISION, CI_REVISION, True, id="current-ci-and-unchanged-release"),
-        pytest.param("ci.yml", CI_REVISION, RELEASE_REVISION, False, id="old-ci-rejected"),
+        pytest.param("ci.yml", CI_REVISION, CI_REVISION, True, id="current-ci-and-release"),
+        pytest.param("ci.yml", CI_REVISION, SUPERSEDED_CI_REVISION, False, id="superseded-ci-rejected"),
         pytest.param("ci.yml", CI_REVISION, "1" * 40, False, id="foreign-ci-revision-rejected"),
         pytest.param("ci.yml", "groovemap-music/automation", "foreign/automation", False, id="foreign-ci-owner-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, CI_REVISION, False, id="ci-revision-for-release-rejected"),
+        pytest.param("release.yml", RELEASE_REVISION, SUPERSEDED_RELEASE_REVISION, False, id="superseded-release-rejected"),
         pytest.param("release.yml", RELEASE_REVISION, "1" * 40, False, id="foreign-release-revision-rejected"),
     ],
 )
