@@ -49,7 +49,11 @@ build:
 prepare-runtime-wheel:
     bash scripts/prepare-runtime-wheel.sh
 
-image: build prepare-runtime-wheel
+# Stage everything the Dockerfile copies from the build context. The multi-platform release builds
+# each platform in a fresh checkout where only setup and this recipe have run.
+prepare-image: build prepare-runtime-wheel
+
+image: prepare-image
     bash scripts/build-image.sh
 
 install-check: build prepare-runtime-wheel

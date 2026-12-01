@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/groovemap-music/database-schema"
-AUTOMATION_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+AUTOMATION_REVISION = "63ea12036e3200aaf25c4816499f921ceeb76ffb"
 CI_AUTOMATION_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
 PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
 
@@ -204,9 +204,10 @@ for fragment in (
     "dist/*.whl",
     "dist/*.tar.gz",
     "publish-image: true",
+    "platforms: linux/amd64,linux/arm64\n",
     "build-context: .",
     "dockerfile: Dockerfile",
-    "prepare-image-command: just prepare-runtime-wheel",
+    "prepare-image-command: just prepare-image\n",
 ):
     require(fragment in release, f"release does not execute the full shared release contract: {fragment}")
 for forbidden in ("workflow_dispatch:", "schedule:", "branches:", "latest", "secrets: inherit"):
@@ -220,6 +221,11 @@ for forbidden in (
     "groovemap_ci_app_private_key",
 ):
     require(forbidden not in release.lower(), f"release retains obsolete private-library credential configuration: {forbidden}")
+
+require(
+    "\nprepare-image: build prepare-runtime-wheel\n" in justfile,
+    "just prepare-image must stage both the application wheel and the runtime inputs the Dockerfile copies",
+)
 
 pyproject_text = (ROOT / "pyproject.toml").read_text()
 require("https://github.com/groovemap-music/python-libraries.git" in pyproject_text, "public python-libraries source is missing")
