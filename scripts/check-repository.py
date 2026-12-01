@@ -90,6 +90,8 @@ for fragment in (
     'expect_invalid_revision_rejected "not-a-commit"',
     "--tag database-schema:local",
     "check-image-metadata.py",
+    '"cliPluginsExtraDirs": [sys.argv[2]]',
+    "buildx build --load",
 ):
     require(fragment in build_image, f"local image build does not verify {fragment}")
 
