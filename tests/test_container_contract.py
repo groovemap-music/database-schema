@@ -11,7 +11,7 @@ import pytest
 
 
 ROOT = Path(__file__).parent.parent
-AUTOMATION_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+AUTOMATION_REVISION = "63ea12036e3200aaf25c4816499f921ceeb76ffb"
 PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
 POSTGRES_BASE_IMAGE = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
 POSTGRES_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
@@ -317,7 +317,8 @@ def test_release_is_tag_only_and_uses_repository_named_image() -> None:
     assert "repository-name: database-schema" in workflow
     assert "release-command: just release-dry-run" in workflow
     assert "publish-image: true" in workflow
-    assert "prepare-image-command: just prepare-runtime-wheel" in workflow
+    assert "platforms: linux/amd64,linux/arm64\n" in workflow
+    assert "prepare-image-command: just prepare-image\n" in workflow
     assert "latest" not in workflow.lower()
     for marker in (
         "requires-private-library",
@@ -328,6 +329,19 @@ def test_release_is_tag_only_and_uses_repository_named_image() -> None:
         "groovemap_ci_app_private_key",
     ):
         assert marker not in workflow.lower()
+
+
+def test_image_preparation_stages_every_input_the_dockerfile_copies() -> None:
+    """The multi-platform image jobs run only setup and the prepare-image command."""
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    justfile = (ROOT / "Justfile").read_text()
+
+    assert "\nprepare-image: build prepare-runtime-wheel\n" in justfile
+    assert "\nimage: prepare-image\n" in justfile
+    # Each generated context input comes from one of prepare-image's two dependencies.
+    generated = [line.split()[1] for line in dockerfile.splitlines() if line.startswith(("COPY .build/", "COPY dist/"))]
+    assert generated == [".build/private/*.whl", ".build/requirements.txt", "dist/groovemap_database_schema-*.whl"]
+    assert "\nbuild:\n    uv build --out-dir dist --clear\n" in justfile
 
 
 def test_release_dry_run_produces_shared_automation_evidence() -> None:
