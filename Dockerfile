@@ -9,7 +9,7 @@ ARG VCS_REF
 COPY scripts/validate_vcs_ref.py /tmp/validate_vcs_ref.py
 RUN python /tmp/validate_vcs_ref.py "${VCS_REF}" && rm /tmp/validate_vcs_ref.py
 
-RUN pip install --no-cache-dir uv==0.12.5
+RUN pip install --no-cache-dir uv==0.13.7
 WORKDIR /app
 
 COPY .build/private/*.whl /wheels/

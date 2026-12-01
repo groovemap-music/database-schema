@@ -11,7 +11,7 @@ import pytest
 
 
 ROOT = Path(__file__).parent.parent
-AUTOMATION_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
+AUTOMATION_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
 PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
 POSTGRES_BASE_IMAGE = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
 POSTGRES_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
@@ -178,7 +178,7 @@ def test_legal_and_repository_documentation_contract() -> None:
 
 def test_reusable_workflows_are_immutably_pinned() -> None:
     expected = {
-        "ci.yml": ("reusable-ci.yml", "dbf22ed83d486e9484fc8c6385c7c3e5995700e4"),
+        "ci.yml": ("reusable-ci.yml", "9c0473aa7042f4cd78939d4a4e8254af879c501d"),
         "release.yml": ("reusable-release.yml", AUTOMATION_REVISION),
     }
     for name, (reusable_name, approved_revision) in expected.items():
