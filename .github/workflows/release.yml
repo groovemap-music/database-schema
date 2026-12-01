@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   publish:
-    uses: groovemap-music/automation/.github/workflows/reusable-release.yml@9c0473aa7042f4cd78939d4a4e8254af879c501d
+    uses: groovemap-music/automation/.github/workflows/reusable-release.yml@63ea12036e3200aaf25c4816499f921ceeb76ffb
     with:
       repository-name: database-schema
       setup-command: just setup
@@ -22,6 +22,7 @@ jobs:
         dist/*.whl
         dist/*.tar.gz
       publish-image: true
+      platforms: linux/amd64,linux/arm64
       build-context: .
       dockerfile: Dockerfile
-      prepare-image-command: just prepare-runtime-wheel
+      prepare-image-command: just prepare-image
