@@ -29,6 +29,7 @@ from common import (
     start_event_loop_monitor,
 )
 from common.config import _build_neo4j_uri, get_secret
+from common.runtime_metrics import SECONDS_DURATION_BUCKETS
 from opentelemetry.trace import NoOpTracer, StatusCode, get_current_span
 from psycopg import sql
 
@@ -86,6 +87,10 @@ def _duration_histogram() -> Any:
             "groovemap.schema_init.duration",
             unit="s",
             description="Duration of a database-schema store initialization.",
+            # Seconds, not the SDK's millisecond-scale defaults (0, 5, 10, 25 ...), which would
+            # put nearly every run in the first bucket. Same boundaries as the runtime's own
+            # duration histograms, so the series line up across services.
+            explicit_bucket_boundaries_advisory=list(SECONDS_DURATION_BUCKETS),
         )
     return _schema_init_duration
 
