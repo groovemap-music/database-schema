@@ -234,6 +234,17 @@ assert (
 )
 assert "AFTER UPDATE OF data_id, data ON public.masters" in master_search_statements["masters master_search capture triggers"]
 
+# musicbrainz-sql-loader guards each entity upsert with the record's dump_version
+# (gm-database-schema-ye1n): every column the contract records is declared, nullable, on its table.
+dump_version = contract["musicbrainz_dump_version"]
+assert dump_version["kind"] == "additive"
+assert dump_version["introduced_in_contract_version"] == contract["version"]
+assert dump_version["consumer"] == "musicbrainz-sql-loader"
+assert dump_version["columns"] == {f"musicbrainz.{table}.dump_version": "TEXT NULL" for table in ("artists", "labels", "release_groups", "releases")}
+for qualified_column in dump_version["columns"]:
+    table = qualified_column.removesuffix(".dump_version")
+    assert musicbrainz_statements[f"{qualified_column} column"] == f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS dump_version TEXT", table
+
 # Both SQL loaders record what a reload saw in the loader_seen lists (gm-database-schema-uw6d):
 # pin every list, its key, its storage, the crash-reset registry, and the functions they call.
 seen_lists = contract["reload_seen_lists"]
