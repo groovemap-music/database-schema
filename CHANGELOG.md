@@ -2,6 +2,10 @@
 
 All notable changes to the GrooveMap database schema will be documented here.
 
+## Unreleased
+
+Schema-init adds a nullable `dump_version TEXT` column to the Discogs `artists`, `labels`, `masters` and `releases` tables, with no backfill. `discogs-sql-loader` uses it to stop a late event from an older dump overwriting a newer row. Apply this schema before deploying a loader that writes the column. Adding it takes a brief `ACCESS EXCLUSIVE` lock on each of the four tables, with no rewrite.
+
 ## v0.17.0 (2026-12-01)
 
 ### Release notes
