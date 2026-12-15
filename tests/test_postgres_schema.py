@@ -22,11 +22,13 @@ from groovemap_schema.postgres import (
     _ARTIST_SIMILARITY_SEQUENCE_GRANT,
     _ARTIST_SIMILARITY_STATEMENTS,
     _ARTIST_SIMILARITY_TABLES_GRANT,
+    _COLUMN_EXISTS_QUERY,
     _EMBEDDINGS_TABLE_GRANT,
     _ENTITY_TABLES,
     _GRAPH_STATEMENTS,
     _HNSW_BUILD_MAINTENANCE_WORK_MEM,
     _IDENTITY_LEDGER_STATEMENTS,
+    _INDEX_EXISTS_QUERY,
     _INSIGHTS_TABLES,
     _IS_SUPERUSER_QUERY,
     _MASTER_SEARCH_STATEMENTS,
@@ -1518,6 +1520,21 @@ class TestNoopProbeScansEveryStatement:
             assert len(re.findall(r"\bADD\s+COLUMN\b|\bCREATE\b", text, re.IGNORECASE)) == 1, name
             assert not re.search(r"\bDROP\b|\bRENAME\b|\bDO\s+\$", text, re.IGNORECASE), name
             assert text.count(";") <= 1, name
+
+    def test_every_statement_is_plain_text(self) -> None:
+        """The probe reads only strings: a `psycopg.sql` composition is never skipped, so it locks on every run."""
+        composed = [name for name, statement in _schema_statements() if not isinstance(statement, str)]
+        assert composed == []
+
+    def test_every_discogs_entity_index_and_column_is_probed(self) -> None:
+        """gm-database-schema-3o3j: a re-run must be able to skip each of these and take no lock on the table."""
+        statements = dict(_schema_statements())
+        for table in ("artists", "labels", "masters", "releases"):
+            for index in (f"idx_{table}_updated_at", f"idx_{table}_gm_item_id"):
+                assert _noop_probe(statements[index]) == (_INDEX_EXISTS_QUERY, (f"public.{index}",)), index
+            for column in ("gm_item_id", "dump_version"):
+                probe = _noop_probe(statements[f"{table} add {column} column"])
+                assert probe == (_COLUMN_EXISTS_QUERY, (f"public.{table}", column)), column
 
     def test_multi_clause_alter_is_never_probed(self) -> None:
         assert _noop_probe("ALTER TABLE t ADD COLUMN IF NOT EXISTS a INT, ADD COLUMN IF NOT EXISTS b INT") is None
