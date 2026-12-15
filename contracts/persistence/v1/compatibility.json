@@ -1172,6 +1172,20 @@
     "kind": "additive",
     "note": "musicbrainz.relationships and musicbrainz.external_links were declared with created_at only, unlike every other MusicBrainz entity table. The additive updated_at column closes the gap: the loader refreshes it on every upsert and reconciles deletes by removing rows where updated_at < run start, the same purge_stale_rows shape discogs-sql-loader already runs against the Discogs entity tables' own updated_at. DDL ownership is database-schema alone, so this column is declared here rather than carried as a startup ALTER in the loader."
   },
+  "discogs_dump_version": {
+    "columns": {
+      "public.artists.dump_version": "TEXT NULL",
+      "public.labels.dump_version": "TEXT NULL",
+      "public.masters.dump_version": "TEXT NULL",
+      "public.releases.dump_version": "TEXT NULL"
+    },
+    "consumer": "discogs-sql-loader",
+    "data": "no default and no backfill: a row written before the column, or by a writer that does not name it, reads NULL (dump version unknown)",
+    "introduced_in_contract_version": 1,
+    "kind": "additive",
+    "note": "The producer stamps every Discogs record with its dump_version. The loader stores it and guards each entity upsert with it, so a late event from an older dump cannot overwrite a row from a newer one. The schema declares the column only; the comparison and its treatment of NULL belong to the loader.",
+    "rollout_order": "apply this schema before a discogs-sql-loader that names the column"
+  },
   "musicbrainz_relationship_key": {
     "consumer": "musicbrainz-sql-loader",
     "introduced_in_contract_version": 1,

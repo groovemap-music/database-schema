@@ -115,6 +115,10 @@ EXPECTED_POSTGRES_TABLES = {
 
 EXPECTED_COLUMNS = {
     ("public", "releases", "media", "jsonb"),
+    ("public", "artists", "dump_version", "text"),
+    ("public", "labels", "dump_version", "text"),
+    ("public", "masters", "dump_version", "text"),
+    ("public", "releases", "dump_version", "text"),
     ("public", "user_collections", "media", "jsonb"),
     ("public", "user_collections", "metadata", "jsonb"),
     ("public", "user_wantlists", "media", "jsonb"),

@@ -7362,6 +7362,13 @@ def _entity_schema_statements() -> Iterator[tuple[str, Any]]:
                 index=sql.Identifier(gm_index_name), table=sql.Identifier(table_name)
             ),
         )
+        # The producer stamps every record with the version of the dump it came from.
+        # `discogs-sql-loader` guards its upserts with it, so a late event from an older dump cannot
+        # overwrite a newer row. Expand only: nullable, no default and no backfill, so a row written
+        # before reads NULL (version unknown) and a writer that does not name the column is unaffected.
+        # A plain string, not `sql.SQL`: the initializer's no-op probe reads only strings, and an
+        # `ALTER TABLE` it cannot skip takes ACCESS EXCLUSIVE on every run.
+        yield (f"{table_name} add dump_version column", f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS dump_version TEXT")
 
 
 # A btree entry cannot exceed 2704 bytes after compression, so a btree over a name or a
