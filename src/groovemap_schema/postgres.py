@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from common.credit_roles import ROLE_CATEGORIES
 from common.media import medium_ids, medium_label
-from psycopg import sql
 
 
 if TYPE_CHECKING:
@@ -7344,50 +7343,41 @@ IDENTITY_LEDGER_ROLLBACK_STATEMENTS: tuple[str, ...] = (
 )
 
 
-def _entity_schema_statements() -> Iterator[tuple[str, Any]]:
-    """Yield each Discogs entity table followed by its shared indexes."""
+def _entity_schema_statements() -> Iterator[tuple[str, str]]:
+    """Yield each Discogs entity table followed by its shared indexes.
+
+    Every statement is a plain string, never a `psycopg.sql` composition. The table names are the
+    module constant `_ENTITY_TABLES`, not input, and the initializer's no-op probe (`_noop_probe`)
+    reads only strings: a composed `CREATE INDEX IF NOT EXISTS` or `ADD COLUMN IF NOT EXISTS` is
+    sent on every run, and takes SHARE or ACCESS EXCLUSIVE on its table even when the index or
+    column already exists, so a re-run against a finished schema stopped behind any open reader or
+    writer of these four tables (gm-database-schema-3o3j).
+    """
     for table_name in _ENTITY_TABLES:
         yield (
             f"{table_name} table",
-            sql.SQL(
-                """
-                CREATE TABLE IF NOT EXISTS {table} (
+            f"""
+                CREATE TABLE IF NOT EXISTS {table_name} (
                     data_id    VARCHAR PRIMARY KEY,
                     hash       VARCHAR NOT NULL,
                     data       JSONB   NOT NULL,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
-                """
-            ).format(table=sql.Identifier(table_name)),
+                """,
         )
         # The `hash` index is retired, not created: see `_UNREAD_INDEX_DROPS`. Its statement keeps its
         # name and its place, which `tests/test_identity_schema.py` pins, and drops the index where
         # an earlier release built it.
         yield (f"idx_{table_name}_hash", _drop_unread_index(f"public.idx_{table_name}_hash"))
         index_name = f"idx_{table_name}_updated_at"
-        yield (
-            index_name,
-            sql.SQL("CREATE INDEX IF NOT EXISTS {index} ON {table} (updated_at)").format(
-                index=sql.Identifier(index_name), table=sql.Identifier(table_name)
-            ),
-        )
-        yield (
-            f"{table_name} add gm_item_id column",
-            sql.SQL("ALTER TABLE {table} ADD COLUMN IF NOT EXISTS gm_item_id UUID").format(table=sql.Identifier(table_name)),
-        )
+        yield (index_name, f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} (updated_at)")
+        yield (f"{table_name} add gm_item_id column", f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS gm_item_id UUID")
         gm_index_name = f"idx_{table_name}_gm_item_id"
-        yield (
-            gm_index_name,
-            sql.SQL("CREATE INDEX IF NOT EXISTS {index} ON {table} (gm_item_id)").format(
-                index=sql.Identifier(gm_index_name), table=sql.Identifier(table_name)
-            ),
-        )
+        yield (gm_index_name, f"CREATE INDEX IF NOT EXISTS {gm_index_name} ON {table_name} (gm_item_id)")
         # The producer stamps every record with the version of the dump it came from.
         # `discogs-sql-loader` guards its upserts with it, so a late event from an older dump cannot
         # overwrite a newer row. Expand only: nullable, no default and no backfill, so a row written
         # before reads NULL (version unknown) and a writer that does not name the column is unaffected.
-        # A plain string, not `sql.SQL`: the initializer's no-op probe reads only strings, and an
-        # `ALTER TABLE` it cannot skip takes ACCESS EXCLUSIVE on every run.
         yield (f"{table_name} add dump_version column", f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS dump_version TEXT")
 
 
@@ -8410,7 +8400,7 @@ $revoke_definer_execute$
 )
 
 
-def _schema_statements() -> Iterator[tuple[str, Any]]:
+def _schema_statements() -> Iterator[tuple[str, str]]:
     """Yield the complete PostgreSQL schema in compatibility-sensitive order."""
     yield from _entity_schema_statements()
     yield from _retired_btree_index_statements()
@@ -8469,6 +8459,13 @@ _NOOP_INDEX_RE = re.compile(
     r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(?P<index>\w+)\s+ON\s+(?:ONLY\s+)?(?P<table>[\w.]+)",
     re.IGNORECASE,
 )
+# The extension-guarded trigram DO block (`_TRIGRAM_INDEX`): its only effect is one CREATE INDEX IF NOT
+# EXISTS, so when that index exists the block is a no-op that would still take SHARE on the table.
+_NOOP_TRIGRAM_DO_RE = re.compile(
+    r"^\s*DO\s+\$(?P<tag>\w*)\$\s*BEGIN\s+IF\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+pg_extension\s+WHERE\s+extname\s*=\s*'pg_trgm'\s*\)\s+THEN\s+"
+    r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(?P<index>\w+)\s+ON\s+(?P<table>[\w.]+)\s+USING\s+GIN\b[^;]*;\s*END\s+IF;\s*END\s*\$(?P=tag)\$\s*$",
+    re.IGNORECASE,
+)
 _NOOP_COLUMN_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?P<table>[\w.]+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(?P<column>\w+)\b",
     re.IGNORECASE,
@@ -8493,13 +8490,17 @@ def _qualified(table: str) -> tuple[str, str]:
 def _noop_probe(statement: Any) -> tuple[str, tuple[str, ...]] | None:
     """Return the catalog probe that says whether a statement would be a no-op, or None.
 
-    Only a statement that does nothing but declare one index (CREATE INDEX IF NOT EXISTS) or add
+    Only a statement that does nothing but declare one index (CREATE INDEX IF NOT EXISTS, bare or inside the
+    trigram DO block) or add
     one column (ADD COLUMN IF NOT EXISTS) has a probe. Anything else, including an ALTER TABLE with
     a second clause, has none and is always sent.
     """
     if not isinstance(statement, str):
         return None
     if match := _NOOP_INDEX_RE.match(statement):
+        schema, _ = _qualified(match["table"])
+        return _INDEX_EXISTS_QUERY, (f"{schema}.{match['index'].lower()}",)
+    if match := _NOOP_TRIGRAM_DO_RE.match(statement):
         schema, _ = _qualified(match["table"])
         return _INDEX_EXISTS_QUERY, (f"{schema}.{match['index'].lower()}",)
     if (match := _NOOP_COLUMN_RE.match(statement)) and not _OTHER_ALTER_ACTION_RE.search(statement[match.end() :]):
