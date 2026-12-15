@@ -234,6 +234,18 @@ assert (
 )
 assert "AFTER UPDATE OF data_id, data ON public.masters" in master_search_statements["masters master_search capture triggers"]
 
+# discogs-sql-loader guards each entity upsert with the record's dump_version
+# (gm-database-schema-af5t): every column the contract records is declared, nullable, on its table.
+discogs_dump_version = contract["discogs_dump_version"]
+assert discogs_dump_version["kind"] == "additive"
+assert discogs_dump_version["introduced_in_contract_version"] == contract["version"]
+assert discogs_dump_version["consumer"] == "discogs-sql-loader"
+assert discogs_dump_version["columns"] == {f"public.{table}.dump_version": "TEXT NULL" for table in ("artists", "labels", "masters", "releases")}
+entity_statements = dict(_entity_schema_statements())
+for qualified_column in discogs_dump_version["columns"]:
+    table = qualified_column.removeprefix("public.").removesuffix(".dump_version")
+    assert entity_statements[f"{table} add dump_version column"] == f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS dump_version TEXT", table
+
 # Both SQL loaders record what a reload saw in the loader_seen lists (gm-database-schema-uw6d):
 # pin every list, its key, its storage, the crash-reset registry, and the functions they call.
 seen_lists = contract["reload_seen_lists"]

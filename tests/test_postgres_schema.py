@@ -357,12 +357,12 @@ class TestCreatePostgresSchema:
         await create_postgres_schema(mock_pool)
 
         cursor = mock_pool.connection.return_value.__aenter__.return_value.cursor.return_value
-        # 5 statements per entity table (CREATE TABLE + hash index + updated_at
-        # index + the additive gm_item_id column and its index)
+        # 6 statements per entity table (CREATE TABLE + hash index + updated_at
+        # index + the additive gm_item_id column and its index + dump_version)
         # + specific indexes + user tables + insights tables + activity statements
         # + musicbrainz tables/indexes
         expected_calls = (
-            len(_ENTITY_TABLES) * 5
+            len(_ENTITY_TABLES) * 6
             + len(_RETIRED_BTREE_INDEXES)
             + len(_SPECIFIC_INDEXES)
             + len(_RELEASE_SEARCH_STATEMENTS)
@@ -413,7 +413,7 @@ class TestCreatePostgresSchema:
         await create_postgres_schema(mock_pool)
 
         expected_calls = (
-            len(_ENTITY_TABLES) * 5
+            len(_ENTITY_TABLES) * 6
             + len(_RETIRED_BTREE_INDEXES)
             + len(_SPECIFIC_INDEXES)
             + len(_RELEASE_SEARCH_STATEMENTS)
@@ -511,7 +511,7 @@ class TestCreatePostgresSchema:
         await create_postgres_schema(mock_pool)
 
         expected_calls = (
-            len(_ENTITY_TABLES) * 5
+            len(_ENTITY_TABLES) * 6
             + len(_RETIRED_BTREE_INDEXES)
             + len(_SPECIFIC_INDEXES)
             + len(_RELEASE_SEARCH_STATEMENTS)
