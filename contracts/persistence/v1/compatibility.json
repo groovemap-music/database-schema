@@ -1186,6 +1186,20 @@
     "note": "The producer stamps every Discogs record with its dump_version. The loader stores it and guards each entity upsert with it, so a late event from an older dump cannot overwrite a row from a newer one. The schema declares the column only; the comparison and its treatment of NULL belong to the loader.",
     "rollout_order": "apply this schema before a discogs-sql-loader that names the column"
   },
+  "musicbrainz_dump_version": {
+    "columns": {
+      "musicbrainz.artists.dump_version": "TEXT NULL",
+      "musicbrainz.labels.dump_version": "TEXT NULL",
+      "musicbrainz.release_groups.dump_version": "TEXT NULL",
+      "musicbrainz.releases.dump_version": "TEXT NULL"
+    },
+    "consumer": "musicbrainz-sql-loader",
+    "data": "no default and no backfill: a row written before the column, or by a writer that does not name it, reads NULL (dump version unknown)",
+    "introduced_in_contract_version": 1,
+    "kind": "additive",
+    "note": "The producer stamps every MusicBrainz record with its dump_version. The loader stores it and guards each entity upsert with it, so a late event from an older dump cannot overwrite a row from a newer one. The schema declares the column only; the comparison and its treatment of NULL belong to the loader.",
+    "rollout_order": "apply this schema before a musicbrainz-sql-loader that names the column"
+  },
   "musicbrainz_relationship_key": {
     "consumer": "musicbrainz-sql-loader",
     "introduced_in_contract_version": 1,
