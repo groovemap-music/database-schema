@@ -977,7 +977,12 @@ Two changes, neither of which changes what the schema is:
    `CREATE INDEX IF NOT EXISTS` recreates), and a stale answer would skip that recreate. An
    `ALTER TABLE` with a second clause or any other action is never skipped, a missing object is
    always sent, and a probe that fails means "send it". A re-run against a finished schema takes no
-   lock on `insights.release_rarity` or any other table those statements name.
+   lock on `insights.release_rarity` or any other table those statements name. The probe reads
+   statement text, so every statement in `_schema_statements()` is a plain string, never a
+   `psycopg.sql` composition; a composed statement would be sent on every run. Until
+   gm-database-schema-3o3j the Discogs `artists`, `labels`, `masters` and `releases` indexes and
+   `gm_item_id` columns were composed, so a re-run stopped behind any open reader or writer of
+   those four tables, such as a backup or the loader.
 2. **What is sent runs under a `lock_timeout`.** The session sets `lock_timeout` to 2000 ms
    (`SCHEMA_INIT_LOCK_TIMEOUT_MS`), retries a statement that timed out up to 3 times
    (`SCHEMA_INIT_LOCK_ATTEMPTS`) with a 1 s pause, and then **stops**: it logs the statement, says
