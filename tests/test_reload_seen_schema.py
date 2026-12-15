@@ -36,6 +36,7 @@ class TestTheLists:
             *(("discogs", table, f"public.{table}") for table in _ENTITY_TABLES),
             ("musicbrainz", "relationships", "musicbrainz.relationships"),
             ("musicbrainz", "external_links", "musicbrainz.external_links"),
+            *(("musicbrainz", table, f"musicbrainz.{table}") for table in ("artists", "labels", "release_groups", "releases")),
         ]
         assert {seen.relation for seen in SEEN_LISTS} == {f"{SEEN_LIST_SCHEMA}.{seen.loader}_{seen.data_type}" for seen in SEEN_LISTS}
 
@@ -67,8 +68,14 @@ class TestTheLists:
             "e.target_entity_type, e.relationship_type, e.begin_date, e.end_date, e.attributes))"
         )
         assert keys["external_links"].key == f"{SEEN_LIST_HASH_KEY}(musicbrainz.external_link_key(e.mbid, e.entity_type, e.service_name, e.url))"
-        for seen in keys.values():
-            assert (seen.key_type, seen.row_id, seen.row_id_type) == ("BIGINT", "id", "bigint")
+        for name in ("relationships", "external_links"):
+            assert (keys[name].key_type, keys[name].row_id, keys[name].row_id_type) == ("BIGINT", "id", "bigint")
+
+    def test_musicbrainz_entity_keys_are_the_mbid(self) -> None:
+        entities = [seen for seen in SEEN_LISTS if seen.loader == "musicbrainz" and seen.data_type not in ("relationships", "external_links")]
+        assert [seen.data_type for seen in entities] == ["artists", "labels", "release_groups", "releases"]
+        for seen in entities:
+            assert (seen.key_type, seen.key, seen.row_id, seen.row_id_type) == ("UUID", "e.mbid", "mbid", "uuid")
 
 
 class TestTheRegistry:

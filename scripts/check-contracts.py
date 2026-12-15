@@ -267,6 +267,10 @@ assert seen_lists["consumers"] == ["discogs-sql-loader", "musicbrainz-sql-loader
 assert seen_lists["schema"] == SEEN_LIST_SCHEMA
 assert seen_statements[f"{SEEN_LIST_SCHEMA} schema"] == f"CREATE SCHEMA IF NOT EXISTS {SEEN_LIST_SCHEMA}"
 assert set(seen_lists["lists"]) == {seen.relation for seen in SEEN_LISTS}
+# gm-database-schema-6w1k: the four MusicBrainz entity kinds are reconciled by a list keyed on their mbid.
+assert {seen.entity for seen in SEEN_LISTS if seen.row_id == "mbid"} == {
+    f"musicbrainz.{t}" for t in ("artists", "labels", "release_groups", "releases")
+}
 for seen in SEEN_LISTS:
     entry = seen_lists["lists"][seen.relation]
     table = " ".join(seen_statements[f"{seen.relation} table"].split())
@@ -277,7 +281,10 @@ for seen in SEEN_LISTS:
     assert "PRIMARY KEY" not in table and "UNIQUE" not in table, seen.relation
     assert not any(f" ON {seen.relation}" in statement for _name, statement in _SEEN_LIST_STATEMENTS), seen.relation  # index-free
     assert f"IF pg_catalog.to_regclass('{seen.relation}') IS NULL THEN" in table  # never recreated or emptied by a reapply
-    if seen.loader == "musicbrainz":
+    if seen.row_id == "mbid":
+        assert entry["seen_key"] == "UUID NOT NULL, the row's mbid", seen.relation
+        assert seen.key == "e.mbid"
+    elif seen.loader == "musicbrainz":
         assert entry["seen_key"].endswith(seen.key.replace("e.", "")), seen.relation
         assert seen.key.startswith(f"{SEEN_LIST_HASH_KEY}(")
     for function in (f"{seen.name}_stale", f"{seen.name}_shadow"):
