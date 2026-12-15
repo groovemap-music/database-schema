@@ -254,6 +254,14 @@ producer stamps it on every record. `discogs-sql-loader` guards each upsert with
 from an older dump cannot overwrite a newer row. There is no default and no backfill, so a row
 written before the column reads NULL (version unknown). This repository declares the column only;
 apply the schema before deploying a loader that names it.
+### MusicBrainz dump version
+
+The four `musicbrainz.*` entity tables (`artists`, `labels`, `releases`, `release_groups`) carry an
+additive, nullable `dump_version TEXT` column: the version of the dump a row was last written from,
+as the producer stamps it on every record. `musicbrainz-sql-loader` guards each upsert with it, so a
+late event from an older dump cannot overwrite a newer row. There is no default and no backfill, so a
+row written before the column reads NULL (version unknown). This repository declares the column
+only; apply the schema before deploying a loader that names it.
 
 ### Superseded catalog items
 
@@ -977,7 +985,12 @@ Two changes, neither of which changes what the schema is:
    `CREATE INDEX IF NOT EXISTS` recreates), and a stale answer would skip that recreate. An
    `ALTER TABLE` with a second clause or any other action is never skipped, a missing object is
    always sent, and a probe that fails means "send it". A re-run against a finished schema takes no
-   lock on `insights.release_rarity` or any other table those statements name.
+   lock on `insights.release_rarity` or any other table those statements name. The probe reads
+   statement text, so every statement in `_schema_statements()` is a plain string, never a
+   `psycopg.sql` composition; a composed statement would be sent on every run. Until
+   gm-database-schema-3o3j the Discogs `artists`, `labels`, `masters` and `releases` indexes and
+   `gm_item_id` columns were composed, so a re-run stopped behind any open reader or writer of
+   those four tables, such as a backup or the loader.
 2. **What is sent runs under a `lock_timeout`.** The session sets `lock_timeout` to 2000 ms
    (`SCHEMA_INIT_LOCK_TIMEOUT_MS`), retries a statement that timed out up to 3 times
    (`SCHEMA_INIT_LOCK_ATTEMPTS`) with a 1 s pause, and then **stops**: it logs the statement, says
@@ -1295,6 +1308,7 @@ There is one list per reconciled table and loader, in the `loader_seen` schema. 
 | `loader_seen.discogs_artists`, `_labels`, `_masters`, `_releases` | `public.<type>` | `TEXT`: the row's `data_id` |
 | `loader_seen.musicbrainz_relationships` | `musicbrainz.relationships` | `BIGINT`: `loader_seen.hash_key(musicbrainz.relationship_key(...))` over the eight key columns |
 | `loader_seen.musicbrainz_external_links` | `musicbrainz.external_links` | `BIGINT`: `loader_seen.hash_key(musicbrainz.external_link_key(mbid, entity_type, service_name, url))` |
+| `loader_seen.musicbrainz_artists`, `_labels`, `_release_groups`, `_releases` | `musicbrainz.<type>` | `UUID`: the row's `mbid` |
 
 Each list has two columns, `seen_at TIMESTAMPTZ NOT NULL DEFAULT now()` and `seen_key`. `seen_at`
 is the appending transaction's start, which is what `updated_at = NOW()` recorded. A list row
@@ -1311,6 +1325,16 @@ takes 44 bytes, so lux's releases need about 870 MB. Each list is:
   `DISTINCT` both ignore the duplicate. Insert-triggered autovacuum is off
   (`autovacuum_vacuum_insert_threshold = -1`), because it would only reread a list that is
   emptied by `TRUNCATE`. Autoanalyze stays on.
+
+The four MusicBrainz entity lists (`gm-database-schema-6w1k`) key on the row's `mbid`, which is
+its primary key: exact, 16 bytes, and with no hash to collide. Without them, an artist, label,
+release group or release deleted upstream is never purged, because the only alternative is a
+per-row marker, which would rewrite about 11M unchanged rows (jsonb WAL, plus the releases capture
+trigger) on every reload. `dump_version` (`gm-database-schema-ye1n`) does not cover the purge: it
+is written with a row and guards a late write from an older dump, so it cannot say that an
+unchanged row is still upstream. The lists are created, started, and restamped exactly as the
+others, and a rerun takes no lock on them. This repository declares them only; `musicbrainz-sql-loader`
+appends to and purges from them after a release and a pin move.
 
 A MusicBrainz list keeps 8 of its key's 32 bytes, so the purge's anti-join over 30M relationships
 hashes and spills a quarter of the bytes. At 300k relationships the spill went from 40 MB to

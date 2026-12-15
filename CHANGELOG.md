@@ -6,6 +6,12 @@ All notable changes to the GrooveMap database schema will be documented here.
 
 Schema-init adds a nullable `dump_version TEXT` column to the Discogs `artists`, `labels`, `masters` and `releases` tables, with no backfill. `discogs-sql-loader` uses it to stop a late event from an older dump overwriting a newer row. Apply this schema before deploying a loader that writes the column. Adding it takes a brief `ACCESS EXCLUSIVE` lock on each of the four tables, with no rewrite.
 
+Schema-init adds a nullable `dump_version TEXT` column to `musicbrainz.artists`, `labels`, `releases` and `release_groups`, with no backfill. `musicbrainz-sql-loader` uses it to stop a late event from an older dump overwriting a newer row. Apply this schema before deploying a loader that writes the column. Adding it takes a brief `ACCESS EXCLUSIVE` lock on each of the four tables, with no rewrite.
+
+A schema-init rerun against a finished schema no longer fails when a transaction is open on `artists`, `labels`, `masters` or `releases`. The `updated_at` and `gm_item_id` indexes and the `gm_item_id` column on those four tables were always re-sent, so a reader such as a backup made the rerun wait for `ACCESS EXCLUSIVE`, and a writer such as the loader made it wait for `SHARE`. After 3 lock timeouts the init stopped with exit 1, which the deployment reads as not ready. A rerun now finds those objects already present and skips them, as it does for every other index and column. No row or definition changes, and there is no manual step.
+
+Schema-init adds four `loader_seen` lists, `musicbrainz_artists`, `musicbrainz_labels`, `musicbrainz_release_groups` and `musicbrainz_releases`, each keyed on the row's `mbid`, with `_stale` and `_shadow` functions like the existing lists. `musicbrainz-sql-loader` can then purge entities deleted upstream without rewriting the unchanged ones. The lists are new unlogged tables, so applying the schema takes no lock on an existing table, and a rerun takes none either. Nothing writes to them until a loader release that names them.
+
 ## v0.17.0 (2026-12-01)
 
 ### Release notes

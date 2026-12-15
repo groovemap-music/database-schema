@@ -246,6 +246,17 @@ for qualified_column in discogs_dump_version["columns"]:
     table = qualified_column.removeprefix("public.").removesuffix(".dump_version")
     assert entity_statements[f"{table} add dump_version column"] == f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS dump_version TEXT", table
 
+# musicbrainz-sql-loader guards each entity upsert with the record's dump_version
+# (gm-database-schema-ye1n): every column the contract records is declared, nullable, on its table.
+dump_version = contract["musicbrainz_dump_version"]
+assert dump_version["kind"] == "additive"
+assert dump_version["introduced_in_contract_version"] == contract["version"]
+assert dump_version["consumer"] == "musicbrainz-sql-loader"
+assert dump_version["columns"] == {f"musicbrainz.{table}.dump_version": "TEXT NULL" for table in ("artists", "labels", "release_groups", "releases")}
+for qualified_column in dump_version["columns"]:
+    table = qualified_column.removesuffix(".dump_version")
+    assert musicbrainz_statements[f"{qualified_column} column"] == f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS dump_version TEXT", table
+
 # Both SQL loaders record what a reload saw in the loader_seen lists (gm-database-schema-uw6d):
 # pin every list, its key, its storage, the crash-reset registry, and the functions they call.
 seen_lists = contract["reload_seen_lists"]
@@ -256,6 +267,10 @@ assert seen_lists["consumers"] == ["discogs-sql-loader", "musicbrainz-sql-loader
 assert seen_lists["schema"] == SEEN_LIST_SCHEMA
 assert seen_statements[f"{SEEN_LIST_SCHEMA} schema"] == f"CREATE SCHEMA IF NOT EXISTS {SEEN_LIST_SCHEMA}"
 assert set(seen_lists["lists"]) == {seen.relation for seen in SEEN_LISTS}
+# gm-database-schema-6w1k: the four MusicBrainz entity kinds are reconciled by a list keyed on their mbid.
+assert {seen.entity for seen in SEEN_LISTS if seen.row_id == "mbid"} == {
+    f"musicbrainz.{t}" for t in ("artists", "labels", "release_groups", "releases")
+}
 for seen in SEEN_LISTS:
     entry = seen_lists["lists"][seen.relation]
     table = " ".join(seen_statements[f"{seen.relation} table"].split())
@@ -266,7 +281,10 @@ for seen in SEEN_LISTS:
     assert "PRIMARY KEY" not in table and "UNIQUE" not in table, seen.relation
     assert not any(f" ON {seen.relation}" in statement for _name, statement in _SEEN_LIST_STATEMENTS), seen.relation  # index-free
     assert f"IF pg_catalog.to_regclass('{seen.relation}') IS NULL THEN" in table  # never recreated or emptied by a reapply
-    if seen.loader == "musicbrainz":
+    if seen.row_id == "mbid":
+        assert entry["seen_key"] == "UUID NOT NULL, the row's mbid", seen.relation
+        assert seen.key == "e.mbid"
+    elif seen.loader == "musicbrainz":
         assert entry["seen_key"].endswith(seen.key.replace("e.", "")), seen.relation
         assert seen.key.startswith(f"{SEEN_LIST_HASH_KEY}(")
     for function in (f"{seen.name}_stale", f"{seen.name}_shadow"):

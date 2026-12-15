@@ -215,3 +215,13 @@ def test_the_natural_key_is_retired_only_after_the_hash_key_exists():
     names = [name for name, _ in _MUSICBRAINZ_TABLES]
     assert names.index("musicbrainz.relationship_key function") < names.index("musicbrainz.relationships_key index")
     assert names.index("musicbrainz.relationships_key index") < names.index("musicbrainz.relationships_natural_key retire")
+
+
+def test_musicbrainz_entity_tables_gain_a_nullable_dump_version() -> None:
+    """The loader's stale-event guard needs the column on all four entity tables, with no default."""
+    statements = dict(_MUSICBRAINZ_TABLES)
+    order = [name for name, _statement in _MUSICBRAINZ_TABLES]
+    for table in ("artists", "labels", "releases", "release_groups"):
+        name = f"musicbrainz.{table}.dump_version column"
+        assert statements[name] == f"ALTER TABLE musicbrainz.{table} ADD COLUMN IF NOT EXISTS dump_version TEXT"
+        assert order.index(f"musicbrainz.{table} table") < order.index(name)

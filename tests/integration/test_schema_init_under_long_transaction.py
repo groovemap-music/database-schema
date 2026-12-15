@@ -141,6 +141,109 @@ async def test_after_a_finished_schema_takes_no_lock_during_a_held_transaction(d
     print(f"\nAFTER (schema complete): init {elapsed:.2f}s, failures {failures}, slowest reader {max(latencies) * 1000:.0f} ms")
 
 
+# The four Discogs entity tables. A backup or a slow report holds a read on them, and the loader
+# holds a write, for as long as it runs; a re-run of the init must not queue behind either.
+_DISCOGS_TABLES = ("artists", "labels", "masters", "releases")
+
+
+@asynccontextmanager
+async def _discogs_transaction(name: str, kind: str) -> AsyncIterator[None]:
+    """Hold an open transaction that has read (ACCESS SHARE) or written (ROW EXCLUSIVE) all four tables."""
+    async with await psycopg.AsyncConnection.connect(**_params(name)) as holder:
+        for table in _DISCOGS_TABLES:
+            relation = sql.Identifier("public", table)
+            if kind == "reader":
+                await holder.execute(sql.SQL("SELECT count(*) FROM {}").format(relation))
+            else:
+                await holder.execute(
+                    sql.SQL("INSERT INTO {} (data_id, hash, data) VALUES ('held', 'h', '{{}}') ON CONFLICT DO NOTHING").format(relation)
+                )
+        try:
+            yield
+        finally:
+            await holder.rollback()
+
+
+@pytest.mark.parametrize("kind", ["reader", "writer"])
+async def test_a_finished_schema_reruns_while_a_transaction_holds_the_discogs_tables(
+    dbname: str, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """gm-database-schema-3o3j: the entity tables' index and column statements are skipped too.
+
+    They were built as `psycopg.sql` compositions, which the no-op probe does not read, so every
+    re-run sent them. With a reader open, `ADD COLUMN IF NOT EXISTS gm_item_id` queued for ACCESS
+    EXCLUSIVE and the init stopped there; with a writer open, `CREATE INDEX IF NOT EXISTS
+    idx_artists_updated_at` queued for SHARE. Either way the deployment saw a failed init.
+    """
+    async with _discogs_transaction(dbname, kind):
+        with caplog.at_level("INFO"):
+            failures = await create_postgres_schema(_Pool(dbname), lock_timeout_ms=LOCK_TIMEOUT_MS, lock_attempts=ATTEMPTS)
+    # Not one statement waited on the held transaction, not even for a single lock_timeout.
+    assert "could not get its lock" not in caplog.text
+    assert "Schema init stopped at" not in caplog.text
+    assert failures == 0
+    for table in _DISCOGS_TABLES:
+        for name in (f"idx_{table}_updated_at", f"{table} add gm_item_id column", f"idx_{table}_gm_item_id", f"{table} add dump_version column"):
+            assert f"Schema: {name} (already present, not re-sent)" in caplog.text, name
+
+
+@pytest.mark.parametrize("kind", ["reader", "writer"])
+async def test_a_finished_schema_reruns_while_a_transaction_holds_graph_genre_and_style(
+    dbname: str, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """gm-database-schema-zi7z: the trigram index DO blocks are skipped when their index exists.
+
+    `CREATE INDEX IF NOT EXISTS` inside the DO block took SHARE on graph.genre / graph.style before
+    finding the index, so a writer (ROW EXCLUSIVE) on either table queued the rerun.
+    """
+    async with await psycopg.AsyncConnection.connect(**_params(dbname)) as holder:
+        for table in ("genre", "style"):
+            relation = sql.Identifier("graph", table)
+            if kind == "reader":
+                await holder.execute(sql.SQL("SELECT count(*) FROM {}").format(relation))
+            else:
+                await holder.execute(sql.SQL("INSERT INTO {} (name) VALUES ('held') ON CONFLICT DO NOTHING").format(relation))
+        try:
+            with caplog.at_level("INFO"):
+                failures = await create_postgres_schema(_Pool(dbname), lock_timeout_ms=LOCK_TIMEOUT_MS, lock_attempts=ATTEMPTS)
+        finally:
+            await holder.rollback()
+    assert "could not get its lock" not in caplog.text
+    assert "Schema init stopped at" not in caplog.text
+    assert failures == 0
+    for index in ("genre_name_trgm", "style_name_trgm"):
+        assert f"Schema: graph.{index} index (already present, not re-sent)" in caplog.text, index
+
+
+@pytest.mark.parametrize("kind", ["reader", "writer"])
+async def test_a_finished_schema_reruns_while_a_transaction_holds_the_musicbrainz_entity_seen_lists(
+    dbname: str, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """gm-database-schema-6w1k: the four MusicBrainz entity seen lists take no lock on a rerun.
+
+    A loader appending to a list, or a purge reading it, holds the list (and the entity table). The
+    rerun only checks `to_regclass` before creating a list, so it must not queue behind either.
+    """
+    kinds = ("artists", "labels", "release_groups", "releases")
+    async with await psycopg.AsyncConnection.connect(**_params(dbname)) as holder:
+        for table in kinds:
+            for relation in (sql.Identifier("musicbrainz", table), sql.Identifier("loader_seen", f"musicbrainz_{table}")):
+                if kind == "reader":
+                    await holder.execute(sql.SQL("SELECT count(*) FROM {}").format(relation))
+                elif relation.strings[0] == "loader_seen":
+                    await holder.execute(sql.SQL("INSERT INTO {} (seen_key) VALUES (gen_random_uuid())").format(relation))
+                else:
+                    await holder.execute(sql.SQL("INSERT INTO {} (mbid, name) VALUES (gen_random_uuid(), 'held')").format(relation))
+        try:
+            with caplog.at_level("INFO"):
+                failures = await create_postgres_schema(_Pool(dbname), lock_timeout_ms=LOCK_TIMEOUT_MS, lock_attempts=ATTEMPTS)
+        finally:
+            await holder.rollback()
+    assert "could not get its lock" not in caplog.text
+    assert "Schema init stopped at" not in caplog.text
+    assert failures == 0
+
+
 async def test_after_a_needed_statement_fails_fast_and_readers_stall_at_most_the_timeout(
     dbname: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
