@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from groovemap_schema import declared_columns
 from groovemap_schema.postgres import (
     _ACTIVITY_STATEMENTS,
     _APPLY_TRY_LOCK_QUERY,
@@ -41,6 +42,7 @@ from groovemap_schema.postgres import (
     _RELEASE_SEARCH_STATEMENTS,
     _RESET_MAINTENANCE_WORK_MEM,
     _RETIRED_BTREE_INDEXES,
+    _SCHEMA_VERSION_QUERY,
     _SEEN_LIST_STATEMENTS,
     _SPECIFIC_INDEXES,
     _UNREAD_INDEX_DROPS,
@@ -70,9 +72,20 @@ from groovemap_schema.postgres import (
     retire_artist_embeddings_version,
     retire_artist_similar_artists_version,
 )
+from tests.declared_catalog import VERIFY_AND_RECORD_CALLS, matching_fetchall
 
 
 _PROBED_STATEMENTS = sum(1 for _name, statement in _schema_statements() if _noop_probe(statement) is not None)
+
+
+# The reads of the column comparison after the apply; a test that fails statements leaves these alone.
+_DRIFT_CHECK_QUERIES = {
+    _SCHEMA_VERSION_QUERY,
+    declared_columns._CURRENT_SEARCH_PATH_QUERY,
+    declared_columns._SET_SEARCH_PATH_QUERY,
+    declared_columns.CATALOG_COLUMNS_QUERY,
+    declared_columns.INSTALLED_EXTENSIONS_QUERY,
+}
 
 
 def _fixture_fetchone(cursor: Any) -> tuple[bool]:
@@ -82,9 +95,12 @@ def _fixture_fetchone(cursor: Any) -> tuple[bool]:
     other probe reads the fixture's closed default, False. Looks the query up at call time, so a
     test that swaps in its own `execute` still gets the lock.
     """
+    return (_last_query(cursor) in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY},)
+
+
+def _last_query(cursor: Any) -> str:
     awaited = cursor.execute.await_args
-    query = str(awaited.args[0]) if awaited and awaited.args else ""
-    return (query in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY},)
+    return str(awaited.args[0]) if awaited and awaited.args else ""
 
 
 @pytest.fixture
@@ -100,7 +116,8 @@ def mock_pool() -> MagicMock:
     # extension and CREATEROLE probes both read a falsy first column, so
     # `_apply_vector_schema` skips its statements unless a test overrides this.
     mock_cursor.fetchone = AsyncMock(side_effect=lambda: _fixture_fetchone(mock_cursor))
-    mock_cursor.fetchall = AsyncMock(return_value=[])
+    # A healthy database: the catalog read after the apply finds every declared column as declared.
+    mock_cursor.fetchall = AsyncMock(side_effect=lambda: matching_fetchall(_last_query(mock_cursor)))
     mock_conn.__aenter__ = AsyncMock(return_value=mock_conn)
     mock_conn.__aexit__ = AsyncMock(return_value=False)
     # cursor() is synchronous in psycopg (returns an async context manager, not a coroutine)
@@ -393,6 +410,8 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
             # The retired-table guard probes `to_regclass` once per retired table; the fixture's
             # (False,) reads as absent, so no count query follows and both drops stay.
             + 2
@@ -412,6 +431,8 @@ class TestCreatePostgresSchema:
             + _PROBED_STATEMENTS
             # The schema-init advisory lock: the try (free, so taken at once) and the release
             + 2
+            # The column comparison finds the declared catalog and records the package version.
+            + VERIFY_AND_RECORD_CALLS
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -426,6 +447,7 @@ class TestCreatePostgresSchema:
             call_count += 1
             bookkeeping = (
                 str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS", "SELECT to_regclass", "SELECT pg_catalog.pg_"))
+                or args[0] in _DRIFT_CHECK_QUERIES
             )
             if call_count % 4 == 0 and not bookkeeping:
                 raise Exception("Simulated PostgreSQL error")
@@ -451,6 +473,8 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
             # The retired-table guard probes `to_regclass` once per retired table; the fixture's
             # (False,) reads as absent, so no count query follows and both drops stay.
             + 2
@@ -470,6 +494,9 @@ class TestCreatePostgresSchema:
             + _PROBED_STATEMENTS
             # The schema-init advisory lock: the try (free, so taken at once) and the release
             + 2
+            # The column comparison still runs after failed statements; the version is not recorded.
+            + VERIFY_AND_RECORD_CALLS
+            - 1
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -510,8 +537,11 @@ class TestCreatePostgresSchema:
             retirement = upper.startswith(("DROP TABLE IF EXISTS ", "DROP INDEX IF EXISTS "))
             # A column storage option: setting the same value again changes nothing.
             statistics_option = "ALTER COLUMN" in upper and " SET (N_DISTINCT = " in upper
+            # The applied-version record is a one-row upsert: a rerun overwrites the same row.
+            version_record = upper.strip().startswith("INSERT INTO PUBLIC.DATABASE_SCHEMA_VERSION") and "ON CONFLICT (SINGLETON) DO UPDATE" in upper
             exempt = (
                 ("ALTER COLUMN" in upper and "TYPE " in upper)
+                or version_record
                 or "CREATE OR REPLACE" in upper
                 or guarded_block
                 or read_only
@@ -560,6 +590,8 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -575,6 +607,8 @@ class TestCreatePostgresSchema:
             + 2
             + _PROBED_STATEMENTS
             # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
+            # The newest-version read and the search_path read, which fails, so the comparison stops there.
             + 2
         )
         assert cursor.execute.await_count == expected_calls

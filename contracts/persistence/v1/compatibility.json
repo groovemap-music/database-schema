@@ -1386,6 +1386,22 @@
       "public.service_health_metrics"
     ]
   },
+  "schema_version": {
+    "columns": {
+      "database_schema_version.applied_at": "TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+      "database_schema_version.newest_package_version": "TEXT NOT NULL",
+      "database_schema_version.package_version": "TEXT NOT NULL",
+      "database_schema_version.singleton": "BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton)"
+    },
+    "consumers": [],
+    "data": "one row, written only by the initializer after an apply in which every statement succeeded and every declared column matched the catalog; package_version is the last package to complete such an apply, newest_package_version the newest one ever to have",
+    "drift_check": "after the statements, every declared table column's type, nullability and default is compared with the catalog (groovemap_schema/declared_columns.json); a difference fails the init, unless newest_package_version is newer than the running package (a rollback), when it is logged as a warning; an undeclared column is only logged",
+    "introduced_in_contract_version": 1,
+    "kind": "additive",
+    "relation": "public.database_schema_version",
+    "rollback": "a deliberate schema rollback that undoes a newer version's changes deletes the row or sets newest_package_version to the version it restored",
+    "writer": "database-schema"
+  },
   "sources": [
     "src/groovemap_schema/neo4j.py",
     "src/groovemap_schema/postgres.py"

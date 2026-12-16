@@ -38,7 +38,8 @@ flowchart TD
     F --> PG[Apply PostgreSQL tables and indexes]
     F --> N[Verify Neo4j and apply constraints and indexes]
     PG --> GV[Apply graph tables, views, and functions]
-    GV --> G{Both succeeded?}
+    GV --> DC[Compare declared columns with the catalog, record the version]
+    DC --> G{Both succeeded?}
     N --> G
     G -->|yes| Z[Exit 0]
     G -->|no| X[Exit 1]
@@ -53,8 +54,9 @@ success or failure.
 ## Health and failure contract
 
 The image intentionally has no listening port or Docker health check. Its process exit status
-is the health contract: zero means the target database exists and both schema families were
-applied; any administrative connection, connectivity, or schema failure returns nonzero.
+is the health contract: zero means the target database exists, both schema families were
+applied, and every declared PostgreSQL column matches the catalog; any administrative connection,
+connectivity, or schema failure, or a column that differs, returns nonzero.
 Deployment may retry or stop the rollout, but it must not reinterpret a failed initializer as
 healthy.
 
@@ -100,6 +102,57 @@ three exited 1 with 230-254 failed statements each (`pg_type_typname_nsp_index`,
 against a missing database, an empty database, and an empty Neo4j schema. It requires every process
 to exit 0 with 0 failed statements, and the PostgreSQL catalog to match one built by a single,
 uncontended run. On the code before this change it reproduces the failures above.
+
+### Declared columns and the applied version
+
+Every PostgreSQL statement is idempotent: `CREATE TABLE IF NOT EXISTS` and `ADD COLUMN IF NOT
+EXISTS` skip an object that exists, whatever shape it has now. Until gm-database-schema-b7rw a
+rerun therefore left a hand-altered column as it was and still exited 0. The ship-readiness judge
+made `users.hashed_password` nullable, retyped `users.email` to `text`, dropped
+`artists.updated_at`'s default and dropped `extraction_history_source_check`. The rerun reported
+`495 succeeded, 0 failed`. The check constraint came back, because its statement probes for it,
+but the other three stayed wrong. Nor did the database record which package had applied it.
+
+- **The comparison.** After the last statement, still under the schema-init lock, the init reads
+  `pg_attribute` once for the schemas the declaration names and compares every declared column's
+  type (`format_type`), nullability and default (including identity and generated columns). Each
+  difference is logged as `Schema drift: <schema>.<table>.<column>: ...` and counts as a failure,
+  so the init exits 1. It changes nothing: retyping a column or adding `NOT NULL` to a loaded table
+  is a migration that needs a decision, not something a one-shot init should do unattended. Restore
+  the column, or apply the migration that should have run, and rerun. The read takes no table lock.
+- **What is declared.** `src/groovemap_schema/declared_columns.json` is the catalog a clean apply
+  builds: every table (not view) in the schemas this repository owns, excluding partitions and
+  extension-owned tables. Types and defaults are rendered with `search_path` set to
+  `pg_catalog, public`, so they compare the same whatever search path the connecting role has. It
+  is generated from a real engine rather than parsed from the SQL, because a column's final shape
+  is the sum of every statement that touches it. After a schema change, regenerate it:
+
+      UPDATE_DECLARED_COLUMNS=1 INTEGRATION_TESTS=tests/integration/test_declared_columns.py just test-integration
+
+  `tests/integration/test_declared_columns.py` requires a fresh apply to build exactly these tables
+  and columns, so the snapshot cannot drift from the statements. `tests/test_declared_columns.py`
+  also fails, in `just check`, when a statement creates a table the snapshot does not name.
+  `public.artist_embeddings` is marked `requires_extension: vector`: missing is expected while
+  pgvector is not installed. An engine without pgvector keeps the snapshot's existing entry when it
+  regenerates.
+- **What is not drift.** A column the declaration does not name is logged as a warning and fails
+  nothing: a newer schema version or another owner may have added it, and additive changes are
+  compatible. A table the declaration does not name is not read at all.
+- **The applied version.** A clean apply writes one row to `public.database_schema_version`:
+  `package_version` (the last package to complete an apply), `newest_package_version` (the newest
+  one ever to have) and `applied_at`. Nothing is written when any statement failed or any column
+  differs, so the row always names a package whose schema the database fully carries.
+- **Rollback.** When `newest_package_version` is newer than the running package, as after an image
+  rollback, the init cannot judge a column a newer version changed (a widened type, say), and it
+  must not block the rollback. It logs each difference as a warning, exits 0, and updates
+  `package_version` while keeping `newest_package_version`. A deliberate schema rollback that
+  undoes a newer version's changes should delete the row, or set `newest_package_version` to the
+  version it restored, so the older package's comparison is strict again. Versions compare by their
+  numeric release segment; one that has none is never treated as newer.
+
+`tests/integration/test_declared_columns.py` replays the judge's alterations. The rerun fails with
+exactly the three column differences, restores the check constraint, and leaves the version row
+untouched. Once the columns are restored by hand it succeeds again.
 
 ## Integration tiers
 
