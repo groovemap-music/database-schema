@@ -204,6 +204,28 @@ No real engine in this tier runs without pgvector or on PostgreSQL 18. The initi
 supports both: PostgreSQL 18 remains the minimum, and a server without pgvector skips the
 vector table and its index. The unit tests cover that gate.
 
+### Running the Neo4j half alone
+
+`just test-integration` needs the network twice: `docker run` downloads the pinned Neo4j image
+when it is absent, and the pgvector build reaches the Alpine package index (`apk add`) and GitHub
+(`git clone`) unless Docker's build cache already holds that step. A machine that already holds
+the pinned Neo4j image can still prove the Neo4j half with `just test-integration-neo4j`. The recipe runs the same script with
+`INTEGRATION_STORES=neo4j` and `INTEGRATION_PULL=never`, so it:
+
+- starts only the Neo4j container, from the digest-pinned image, and refuses to start if that
+  image is absent instead of downloading it;
+- builds nothing and starts no PostgreSQL. The PostgreSQL connection points at
+  `postgres-not-started.invalid`, which never resolves, so a test that needs PostgreSQL fails
+  instead of reaching a server that happens to listen on the machine;
+- runs only the tests marked `neo4j_only`. They apply the Neo4j initializer twice and check that
+  each declared constraint and index exists with its declared kind, label and property, comes
+  online and survives the second pass unchanged. They also check that data written between the
+  two passes survives, and that each uniqueness constraint refuses a duplicate.
+
+The full tier runs the `neo4j_only` tests too. The recipe is not the merge gate: the PostgreSQL
+and pgvector scenarios, including `artist_embeddings` and the HNSW builds, run only in
+`just test-integration`, so a change still needs that tier to pass where the network is reachable.
+
 ### Upgrade note: the move to PostgreSQL 19 GA
 
 PostgreSQL 19 reached general availability, which was the exit condition of the advisory beta

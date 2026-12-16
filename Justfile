@@ -36,6 +36,12 @@ test-integration:
         .
     bash scripts/test-integration.sh
 
+# The Neo4j half of the tier on its own, for a machine without the pgvector image or the network
+# its build needs. Runs the tests marked neo4j_only against the pinned Neo4j image, which must
+# already be present: it starts no PostgreSQL, builds nothing and pulls nothing. Not the merge gate.
+test-integration-neo4j *args:
+    INTEGRATION_STORES=neo4j INTEGRATION_PULL=never bash scripts/test-integration.sh {{args}}
+
 coverage: test
 
 contract-check:

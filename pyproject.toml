@@ -107,6 +107,7 @@ markers = [
     "benchmark: performance regression benchmarks",
     "e2e: end-to-end tests requiring external services",
     "integration: tests requiring a live backing service",
+    "neo4j_only: integration tests that need only Neo4j; `just test-integration-neo4j` runs them without PostgreSQL",
 ]
 
 [tool.coverage.run]
