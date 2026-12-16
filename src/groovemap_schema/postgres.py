@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -9755,6 +9756,73 @@ async def _guard_retired_table_drops(
     return kept, len(refused)
 
 
+# ── One initializer at a time ──
+# Two initializers started together (a restart loop, two replicas, a manual run during a deploy)
+# used to apply the same statements to one catalog at once. `IF NOT EXISTS` is not a guard against
+# that: both sessions see the object missing, both create it, and the loser fails on the catalog's
+# unique index (`pg_type_typname_nsp_index`, `pg_class_relname_nsp_index`, `tuple concurrently
+# updated`). Three initializers against an empty database all exited 1 with 230-254 failures each.
+# The apply therefore holds one session advisory lock for its whole run, so a second initializer
+# waits for the first and then finds every object present. An advisory lock is scoped to the
+# current database and queues only other takers of the same key, never a reader or writer of a
+# table, so the wait blocks nothing but the second initializer. It needs a session connection
+# (direct or a session-mode pooler), as the init's session `lock_timeout` already does.
+SCHEMA_INIT_APPLY_LOCK_KEY = "groovemap:schema-init"
+# How long an initializer waits for another to finish before it gives up and exits nonzero. A first
+# apply takes seconds; an upgrade that builds an index on a loaded table can take minutes.
+SCHEMA_INIT_APPLY_LOCK_WAIT_MS = 15 * 60 * 1000
+_APPLY_TRY_LOCK_QUERY = "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended(%s, 0))"
+_APPLY_LOCK_QUERY = "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended(%s, 0))"
+_APPLY_UNLOCK_QUERY = "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended(%s, 0))"
+
+
+async def _acquire_apply_lock(cursor: Any, *, wait_ms: int) -> bool:
+    """Take the session advisory lock that serializes schema initializers; return whether it is held.
+
+    Tries once without waiting, so the usual lone run logs nothing extra. If another initializer
+    holds the lock, waits for it under a `lock_timeout` of `wait_ms` (the server applies
+    `lock_timeout` to advisory lock waits too) and logs how long the wait took. A timeout or any
+    other error returns False: the caller applies nothing and reports failure.
+    """
+    try:
+        await cursor.execute(_APPLY_TRY_LOCK_QUERY, (SCHEMA_INIT_APPLY_LOCK_KEY,))
+        row = await cursor.fetchone()
+        if row and row[0] is True:
+            return True
+        logger.warning(
+            "⏳ Schema: another initializer is applying the schema to this database; waiting up to %d s for it to finish",
+            wait_ms // 1000,
+        )
+        started = time.perf_counter()
+        # A lock_timeout of 0 means "wait forever", so a zero or negative wait is clamped to 1 ms.
+        await cursor.execute("SELECT set_config('lock_timeout', %s, false)", (f"{max(int(wait_ms), 1)}ms",))
+        await cursor.execute(_APPLY_LOCK_QUERY, (SCHEMA_INIT_APPLY_LOCK_KEY,))
+    except Exception as error:
+        if getattr(error, "sqlstate", None) == _LOCK_NOT_AVAILABLE_SQLSTATE:
+            logger.error(
+                "❌ Schema: another initializer was still applying the schema after %d s; nothing was applied. "
+                "Check for a stuck initializer (pg_locks, locktype 'advisory') and run the init again.",
+                wait_ms // 1000,
+            )
+        else:
+            logger.error("❌ Schema: could not take the schema-init lock (%s); nothing was applied", error)
+        return False
+    logger.info("✅ Schema: the other initializer finished after %.1f s; applying (expected: every object present)", time.perf_counter() - started)
+    return True
+
+
+async def _release_apply_lock(cursor: Any) -> None:
+    """Release the schema-init lock before the connection goes back to the pool."""
+    try:
+        await cursor.execute(_APPLY_UNLOCK_QUERY, (SCHEMA_INIT_APPLY_LOCK_KEY,))
+        row = await cursor.fetchone()
+    except Exception as error:
+        logger.warning("Schema: could not release the schema-init lock (%s); it ends with the session", error)
+        return
+    if not (row and row[0] is True):
+        logger.warning("Schema: the schema-init lock was not held at release; the connection may not be a single session")
+
+
 async def create_postgres_schema(
     pool: Any,
     *,
@@ -9762,6 +9830,7 @@ async def create_postgres_schema(
     allow_retired_drop: bool = False,
     lock_timeout_ms: int = SCHEMA_INIT_LOCK_TIMEOUT_MS,
     lock_attempts: int = SCHEMA_INIT_LOCK_ATTEMPTS,
+    apply_lock_wait_ms: int = SCHEMA_INIT_APPLY_LOCK_WAIT_MS,
 ) -> int:
     """Create all PostgreSQL tables and indexes.
 
@@ -9769,7 +9838,10 @@ async def create_postgres_schema(
     `CREATE EXTENSION` or `CREATE ROLE` is issued (see `_apply_preprovisioned_vector_schema`).
 
     Safe to call on every startup; all statements use IF NOT EXISTS so
-    subsequent calls are no-ops for already-created schema objects. The vector
+    subsequent calls are no-ops for already-created schema objects. Safe to call from
+    several initializers at once: the apply holds a session advisory lock on this database
+    (`SCHEMA_INIT_APPLY_LOCK_KEY`), so a second caller waits for the first and then finds
+    every object present instead of racing it on the catalog. The vector
     extension, the artist embedding table, and the embedding pipeline role are
     applied last, each skipped with a
     logged reason when its own guard is closed; see `_apply_vector_schema`.
@@ -9785,10 +9857,13 @@ async def create_postgres_schema(
         lock_attempts: Attempts per statement before the init stops and reports it.
         allow_retired_drop: Permit dropping a retired table (`queue_metrics`, `service_health_metrics`)
             that still holds rows. Off by default: such a drop is refused and counted as a failure.
+        apply_lock_wait_ms: How long to wait for another initializer that holds the schema-init lock.
 
     Returns:
-        Number of failed schema statements (0 means all succeeded). The init never waits on
-        another transaction for longer than `lock_timeout_ms * lock_attempts` plus the pauses.
+        Number of failed schema statements (0 means all succeeded; every statement counts as failed
+        when the schema-init lock could not be taken). Apart from waiting up to `apply_lock_wait_ms`
+        for another initializer, the init never waits on another transaction for longer than
+        `lock_timeout_ms * lock_attempts` plus the pauses.
     """
     logger.info("🔧 Creating PostgreSQL schema (tables and indexes)...")
 
@@ -9800,32 +9875,66 @@ async def create_postgres_schema(
             statements = list(_schema_statements())
             if preprovisioned:
                 statements = [item for item in statements if item[0] not in _PREPROVISIONED_EXTENSION_STATEMENT_NAMES]
-            statements, refused_drops = await _guard_retired_table_drops(cursor, statements, allow_retired_drop=allow_retired_drop)
-            try:
-                await cursor.execute("SELECT set_config('lock_timeout', %s, false)", (f"{int(lock_timeout_ms)}ms",))
-            except Exception as error:
-                logger.warning("Schema: could not set lock_timeout (%s); statements may wait for locks", error)
-            try:
-                success_count, failure_count = await _execute_schema_statements_bounded(
-                    cursor,
-                    statements,
-                    lock_timeout_ms=lock_timeout_ms,
-                    attempts=lock_attempts,
-                    retry_pause_s=SCHEMA_INIT_LOCK_RETRY_PAUSE_S,
-                )
-                if preprovisioned:
-                    failure_count += await _apply_preprovisioned_vector_schema(cursor)
-                else:
-                    failure_count += await _apply_vector_schema(cursor)
-                    failure_count += await _apply_pg_stat_statements(cursor)
-                failure_count += refused_drops
-            finally:
-                # The connection goes back to the pool; the next borrower must not inherit the timeout.
+            # Everything below, the retired-table row counts included, runs as the only initializer
+            # on this database; see SCHEMA_INIT_APPLY_LOCK_KEY.
+            if not await _acquire_apply_lock(cursor, wait_ms=apply_lock_wait_ms):
+                await _reset_lock_timeout(cursor)
+                success_count, failure_count = 0, len(statements)
+            else:
                 try:
-                    await cursor.execute("RESET lock_timeout")
-                except Exception as error:
-                    logger.warning("Schema: could not reset lock_timeout (%s)", error)
+                    success_count, failure_count = await _apply_schema_under_lock(
+                        cursor,
+                        statements,
+                        preprovisioned=preprovisioned,
+                        allow_retired_drop=allow_retired_drop,
+                        lock_timeout_ms=lock_timeout_ms,
+                        lock_attempts=lock_attempts,
+                    )
+                finally:
+                    await _release_apply_lock(cursor)
 
     total = len(statements)
     logger.info(f"✅ PostgreSQL schema creation complete: {success_count} succeeded, {failure_count} failed (total: {total})")
     return failure_count
+
+
+async def _reset_lock_timeout(cursor: Any) -> None:
+    """Reset the session `lock_timeout`; the next borrower of the pooled connection must not inherit it."""
+    try:
+        await cursor.execute("RESET lock_timeout")
+    except Exception as error:
+        logger.warning("Schema: could not reset lock_timeout (%s)", error)
+
+
+async def _apply_schema_under_lock(
+    cursor: Any,
+    statements: list[tuple[str, Any]],
+    *,
+    preprovisioned: bool,
+    allow_retired_drop: bool,
+    lock_timeout_ms: int,
+    lock_attempts: int,
+) -> tuple[int, int]:
+    """Apply the schema while holding the schema-init lock; return success and failure counts."""
+    statements, refused_drops = await _guard_retired_table_drops(cursor, statements, allow_retired_drop=allow_retired_drop)
+    try:
+        await cursor.execute("SELECT set_config('lock_timeout', %s, false)", (f"{int(lock_timeout_ms)}ms",))
+    except Exception as error:
+        logger.warning("Schema: could not set lock_timeout (%s); statements may wait for locks", error)
+    try:
+        success_count, failure_count = await _execute_schema_statements_bounded(
+            cursor,
+            statements,
+            lock_timeout_ms=lock_timeout_ms,
+            attempts=lock_attempts,
+            retry_pause_s=SCHEMA_INIT_LOCK_RETRY_PAUSE_S,
+        )
+        if preprovisioned:
+            failure_count += await _apply_preprovisioned_vector_schema(cursor)
+        else:
+            failure_count += await _apply_vector_schema(cursor)
+            failure_count += await _apply_pg_stat_statements(cursor)
+        failure_count += refused_drops
+    finally:
+        await _reset_lock_timeout(cursor)
+    return success_count, failure_count

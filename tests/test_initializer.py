@@ -83,6 +83,49 @@ class TestEnsurePostgresDatabase:
         cursor = connection.cursor.return_value.__enter__.return_value
         assert cursor.execute.call_count == 2
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            # Another initializer's CREATE DATABASE committed between our check and ours.
+            initializer.psycopg.errors.DuplicateDatabase('database "groovemap" already exists'),
+            # Both were in flight at once: what PostgreSQL 19 actually reports to the loser.
+            initializer.psycopg.errors.UniqueViolation('duplicate key value violates unique constraint "pg_database_datname_index"'),
+        ],
+    )
+    def test_a_database_created_by_another_initializer_counts_as_success(self, error: Exception) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        # Missing at the first check, then the CREATE loses the race, then it exists.
+        cursor.fetchone.side_effect = [None, (1,)]
+        cursor.execute.side_effect = [None, error, None]
+        with patch.object(initializer.psycopg, "connect", return_value=connection):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+
+        assert cursor.execute.call_count == 3
+        assert cursor.execute.call_args_list[2].args == (initializer._DATABASE_EXISTS_QUERY, (initializer.POSTGRES_DATABASE,))
+
+    def test_a_unique_violation_without_the_database_is_still_raised(self) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, None]
+        cursor.execute.side_effect = [None, initializer.psycopg.errors.UniqueViolation("something else"), None]
+        with (
+            patch.object(initializer.psycopg, "connect", return_value=connection),
+            pytest.raises(initializer.psycopg.errors.UniqueViolation),
+        ):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+
+    def test_any_other_create_error_is_raised(self) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.execute.side_effect = [None, initializer.psycopg.errors.InsufficientPrivilege("permission denied to create database")]
+        with (
+            patch.object(initializer.psycopg, "connect", return_value=connection),
+            pytest.raises(initializer.psycopg.errors.InsufficientPrivilege),
+        ):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+        assert cursor.execute.call_count == 2
+
 
 class TestStoreSpanWrapper:
     @pytest.mark.asyncio
