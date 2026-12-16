@@ -9704,10 +9704,62 @@ async def _apply_preprovisioned_vector_schema(cursor: Any) -> int:
     return failures + grant_failures
 
 
+RETIRED_TABLE_STATEMENT_NAMES: dict[str, str] = {
+    "queue_metrics": "queue_metrics table retired",
+    "service_health_metrics": "service_health_metrics table retired",
+}
+_RETIRED_TABLE_COUNT_QUERIES: dict[str, str] = {
+    "queue_metrics": "SELECT count(*) FROM public.queue_metrics",
+    "service_health_metrics": "SELECT count(*) FROM public.service_health_metrics",
+}
+ALLOW_RETIRED_DROP_ENV = "POSTGRES_ALLOW_RETIRED_DROP"
+
+
+async def _guard_retired_table_drops(
+    cursor: Any, statements: list[tuple[str, Any]], *, allow_retired_drop: bool
+) -> tuple[list[tuple[str, Any]], int]:
+    """Count the rows a retirement drop would delete; keep a drop of a non-empty table only when allowed.
+
+    Returns the statements to run and the number of refused drops. Each refusal counts as a failure, so the
+    initializer exits nonzero and the operator sees it; an empty or absent table drops as before. The count
+    runs before the drop and is logged at warning level so the deleted row count is on record.
+    """
+    refused: set[str] = set()
+    for table, statement_name in RETIRED_TABLE_STATEMENT_NAMES.items():
+        try:
+            await cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",))
+            row = await cursor.fetchone()
+            if not (row and row[0] is True):
+                continue
+            await cursor.execute(_RETIRED_TABLE_COUNT_QUERIES[table])
+            count_row = await cursor.fetchone()
+            rows = int(count_row[0]) if count_row else 0
+        except Exception as error:
+            logger.error("❌ Schema: could not count rows in retired table %s (%s); not dropping it", table, error)
+            refused.add(statement_name)
+            continue
+        if rows == 0:
+            continue
+        if allow_retired_drop:
+            logger.warning("⚠️ Schema: dropping retired table %s with %d row(s) (%s is set)", table, rows, ALLOW_RETIRED_DROP_ENV)
+        else:
+            logger.error(
+                "❌ Schema: retired table %s still holds %d row(s); not dropping it. Back it up or confirm "
+                "VictoriaMetrics holds the series, then re-run with %s=true to drop it.",
+                table,
+                rows,
+                ALLOW_RETIRED_DROP_ENV,
+            )
+            refused.add(statement_name)
+    kept = [item for item in statements if item[0] not in refused]
+    return kept, len(refused)
+
+
 async def create_postgres_schema(
     pool: Any,
     *,
     preprovisioned: bool = False,
+    allow_retired_drop: bool = False,
     lock_timeout_ms: int = SCHEMA_INIT_LOCK_TIMEOUT_MS,
     lock_attempts: int = SCHEMA_INIT_LOCK_ATTEMPTS,
 ) -> int:
@@ -9731,6 +9783,8 @@ async def create_postgres_schema(
         preprovisioned: The operator owns cluster-level objects.
         lock_timeout_ms: How long one statement may wait for a lock before it is retried.
         lock_attempts: Attempts per statement before the init stops and reports it.
+        allow_retired_drop: Permit dropping a retired table (`queue_metrics`, `service_health_metrics`)
+            that still holds rows. Off by default: such a drop is refused and counted as a failure.
 
     Returns:
         Number of failed schema statements (0 means all succeeded). The init never waits on
@@ -9746,6 +9800,7 @@ async def create_postgres_schema(
             statements = list(_schema_statements())
             if preprovisioned:
                 statements = [item for item in statements if item[0] not in _PREPROVISIONED_EXTENSION_STATEMENT_NAMES]
+            statements, refused_drops = await _guard_retired_table_drops(cursor, statements, allow_retired_drop=allow_retired_drop)
             try:
                 await cursor.execute("SELECT set_config('lock_timeout', %s, false)", (f"{int(lock_timeout_ms)}ms",))
             except Exception as error:
@@ -9763,6 +9818,7 @@ async def create_postgres_schema(
                 else:
                     failure_count += await _apply_vector_schema(cursor)
                     failure_count += await _apply_pg_stat_statements(cursor)
+                failure_count += refused_drops
             finally:
                 # The connection goes back to the pool; the next borrower must not inherit the timeout.
                 try:

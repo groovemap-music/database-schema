@@ -35,7 +35,7 @@ from psycopg import sql
 
 from groovemap_schema import __version__
 from groovemap_schema.neo4j import create_neo4j_schema
-from groovemap_schema.postgres import EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
+from groovemap_schema.postgres import ALLOW_RETIRED_DROP_ENV, EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
 
 
 if TYPE_CHECKING:
@@ -290,6 +290,11 @@ def _schema_succeeded(store: str, failure_count: int) -> bool:
     return True
 
 
+def _allow_retired_drop_enabled() -> bool:
+    """Return whether POSTGRES_ALLOW_RETIRED_DROP permits dropping a non-empty retired table."""
+    return os.environ.get(ALLOW_RETIRED_DROP_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 async def _apply_postgres_schema(params: dict[str, Any], *, preprovisioned: bool = False) -> bool:
     """Apply all PostgreSQL schema statements. Telemetry is owned by _initialize_store."""
     pool: AsyncPostgreSQLPool | None = None
@@ -303,8 +308,11 @@ async def _apply_postgres_schema(params: dict[str, Any], *, preprovisioned: bool
         )
         await pool.initialize()
         if preprovisioned:
-            return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool, preprovisioned=True))
-        return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool))
+            return _schema_succeeded(
+                "PostgreSQL",
+                await create_postgres_schema(pool, preprovisioned=True, allow_retired_drop=_allow_retired_drop_enabled()),
+            )
+        return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool, allow_retired_drop=_allow_retired_drop_enabled()))
     except Exception as error:
         logger.error("PostgreSQL schema initialization failed", error=str(error))
         _mark_store_error(error)

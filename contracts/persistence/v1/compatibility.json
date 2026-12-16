@@ -113,8 +113,8 @@
   "compatibility": {
     "additive_changes": "compatible",
     "consumer_rollout": "expand, migrate consumers, then contract",
-    "destructive_changes": "require a new major contract and an explicit migration",
-    "rollback": "every destructive migration requires a tested rollback or restore procedure"
+    "destructive_changes": "require a new major contract and an explicit migration, except a retirement: a relation no consumer reads any more may be dropped within the same major contract once its consumers have stopped using it (see retired_relations), and the initializer refuses to drop a retired table that still holds rows unless POSTGRES_ALLOW_RETIRED_DROP is set",
+    "rollback": "every destructive migration requires a tested rollback or restore procedure; for a retirement the restore procedure is the operator's backup of the table, taken before POSTGRES_ALLOW_RETIRED_DROP is set"
   },
   "contract": "groovemap.persistence",
   "extraction_history_source": {
@@ -1380,6 +1380,7 @@
       "idx_service_health_recorded_service"
     ],
     "kind": "retirement",
+    "non_empty_drop": "refused with an error and a nonzero exit unless POSTGRES_ALLOW_RETIRED_DROP is true; the row count is logged before any drop",
     "relations": [
       "public.queue_metrics",
       "public.service_health_metrics"

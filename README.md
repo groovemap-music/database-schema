@@ -92,6 +92,12 @@ Additive changes may remain within a contract version. Renames, removals, type c
 constraint changes, or changed relationship semantics require a new major contract and an
 explicit migration. Rollouts follow expand, migrate consumers, then contract.
 
+One exception: a *retirement* may land within a major contract once every consumer has stopped
+using the relation (the `retired_relations` entry records who and when). Even then the initializer
+never silently deletes data: it refuses to drop a retired table that still holds rows, exits
+nonzero, and logs the row count. Back the table up, then set `POSTGRES_ALLOW_RETIRED_DROP=true`
+to let the drop run.
+
 [`contracts/persistence/v1/compatibility.json`](contracts/persistence/v1/compatibility.json)
 records the tested `groovemap-runtime` version and source revision, and records the `graph`
 schema and its relations as additive objects of contract version 1. The lockfile is the

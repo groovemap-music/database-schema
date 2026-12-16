@@ -12,6 +12,7 @@ services.
 | `POSTGRES_DATABASE` | `groovemap` | Database to create and initialize |
 | `POSTGRES_USERNAME` | `groovemap` | PostgreSQL user |
 | `POSTGRES_PASSWORD` | `groovemap` | PostgreSQL password |
+| `POSTGRES_ALLOW_RETIRED_DROP` | `false` | `true` lets the initializer drop a retired table (`queue_metrics`, `service_health_metrics`) that still holds rows; otherwise it refuses, logs the row count and exits nonzero. Back the table up first |
 | `POSTGRES_PREPROVISIONED` | `false` | `true` selects pre-provisioned mode: verify an operator-provisioned database instead of creating one (see [Pre-provisioned PostgreSQL](#pre-provisioned-postgresql)) |
 | `NEO4J_HOST` | `localhost` | Neo4j hostname or full connection URI |
 | `NEO4J_PORT` | `7687` | Bolt port when the host is not a full URI |

@@ -379,6 +379,9 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
+            # (False,) reads as absent, so no count query follows and both drops stay.
+            + 2
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -405,7 +408,7 @@ class TestCreatePostgresSchema:
         async def flaky(*args: Any, **kwargs: Any) -> None:  # noqa: ARG001
             nonlocal call_count
             call_count += 1
-            bookkeeping = str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS"))
+            bookkeeping = str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS", "SELECT to_regclass"))
             if call_count % 4 == 0 and not bookkeeping:
                 raise Exception("Simulated PostgreSQL error")
 
@@ -430,6 +433,9 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
+            # (False,) reads as absent, so no count query follows and both drops stay.
+            + 2
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
