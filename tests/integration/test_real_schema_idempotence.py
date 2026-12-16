@@ -56,6 +56,7 @@ EXPECTED_POSTGRES_TABLES = {
         "catalog_item_supersessions",
         "catalog_items",
         "collection_snapshots",
+        "database_schema_version",
         "extraction_history",
         "identity_ledger_changes",
         "identity_ledger_density",

@@ -24,6 +24,7 @@ from groovemap_schema.postgres import (
     _schema_statements,
     create_postgres_schema,
 )
+from tests.declared_catalog import matching_fetchall
 
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ class _LockTimeout(Exception):
 
 
 class _FakeCursor:
-    """Records every query; answers the lock queries as configured and every probe with False."""
+    """Records every query; answers the lock queries as configured, every probe with False, and the catalog as declared."""
 
     def __init__(self, *, lock_free: bool = True, wait_error: Exception | None = None, unlock_held: bool = True) -> None:
         self.queries: list[tuple[str, Any]] = []
@@ -63,7 +64,7 @@ class _FakeCursor:
         return (False,)
 
     async def fetchall(self) -> list[Any]:
-        return []
+        return matching_fetchall(self._last)
 
     def texts(self) -> list[str]:
         return [text for text, _params in self.queries]

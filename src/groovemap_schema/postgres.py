@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from common.credit_roles import ROLE_CATEGORIES
 from common.media import medium_ids, medium_label
 
+from groovemap_schema.declared_columns import is_newer, verify_declared_columns
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -8381,6 +8383,89 @@ $revoke_definer_execute$
 )
 
 
+# ── Which package version applied this schema (gm-database-schema-b7rw) ──
+# One row, written after an apply that succeeded and matched the declared columns. A database
+# carried no record of the package that last applied it, so drift could not be dated and an
+# operator could not tell a database from an older release from one this release had finished.
+# `package_version` is the last package to complete an apply; `newest_package_version` is the
+# newest one ever to have, which is how an older initializer recognises a rollback (see
+# `_apply_schema_under_lock`). A deliberate schema rollback that undoes a newer version's changes
+# also deletes this row, or sets `newest_package_version` back to the version it restored.
+SCHEMA_VERSION_TABLE = "public.database_schema_version"
+_SCHEMA_VERSION_STATEMENT = (
+    "public.database_schema_version table",
+    """
+    CREATE TABLE IF NOT EXISTS public.database_schema_version (
+        singleton              BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+        package_version        TEXT NOT NULL,
+        newest_package_version TEXT NOT NULL,
+        applied_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+)
+_SCHEMA_VERSION_QUERY = "SELECT newest_package_version FROM public.database_schema_version WHERE singleton"
+_RECORD_SCHEMA_VERSION_SQL = """
+    INSERT INTO public.database_schema_version (singleton, package_version, newest_package_version, applied_at)
+    VALUES (TRUE, %s, %s, pg_catalog.now())
+    ON CONFLICT (singleton) DO UPDATE SET
+        package_version = EXCLUDED.package_version,
+        newest_package_version = EXCLUDED.newest_package_version,
+        applied_at = EXCLUDED.applied_at
+"""
+
+
+def _package_version() -> str:
+    """This package's version; imported late because the package imports this module first."""
+    from groovemap_schema import __version__  # noqa: PLC0415
+
+    return __version__
+
+
+async def _read_newest_applied_version(cursor: Any) -> str | None:
+    """The newest package version recorded as having applied this database, or None."""
+    try:
+        await cursor.execute(_SCHEMA_VERSION_QUERY)
+        row = await cursor.fetchone()
+    except Exception as error:
+        logger.warning("Schema: could not read %s (%s); treating the database as never versioned", SCHEMA_VERSION_TABLE, error)
+        return None
+    return str(row[0]) if row and row[0] is not None else None
+
+
+async def _record_applied_version(cursor: Any, version: str, newest: str) -> int:
+    """Record `version` as the last package to apply this database; return 1 if that failed."""
+    try:
+        await cursor.execute(_RECORD_SCHEMA_VERSION_SQL, (version, newest))
+    except Exception as error:
+        logger.error("❌ Schema: could not record the applied package version in %s: %s", SCHEMA_VERSION_TABLE, error)
+        return 1
+    logger.info("✅ Schema: recorded package version %s in %s", version, SCHEMA_VERSION_TABLE)
+    return 0
+
+
+async def _verify_and_record(cursor: Any, failure_count: int) -> int:
+    """After the statements: compare the declared columns with the catalog, then record the version.
+
+    Returns the failures this step adds. The version is recorded only when nothing failed, so the
+    row always names a package whose schema the database fully carries. When a newer package has
+    already applied this database (a rollback to an older image), drift is reported as warnings and
+    the newer version stays recorded as the newest.
+    """
+    version = _package_version()
+    newest = await _read_newest_applied_version(cursor)
+    rolled_back_from = newest if newest is not None and is_newer(newest, version) else None
+    if rolled_back_from is not None:
+        logger.warning(
+            "⚠️ Schema: this database was applied by newer package version %s; this is %s, so column drift is reported, not failed",
+            rolled_back_from,
+            version,
+        )
+    added = await verify_declared_columns(cursor, rolled_back_from=rolled_back_from)
+    if failure_count + added == 0:
+        added += await _record_applied_version(cursor, version, rolled_back_from or version)
+    return added
+
+
 def _schema_statements() -> Iterator[tuple[str, str]]:
     """Yield the complete PostgreSQL schema in compatibility-sensitive order."""
     yield from _entity_schema_statements()
@@ -8398,6 +8483,7 @@ def _schema_statements() -> Iterator[tuple[str, str]]:
     yield from _ARTIST_SIMILARITY_STATEMENTS
     yield from _GRAPH_STATEMENTS
     yield from _IDENTITY_LEDGER_STATEMENTS
+    yield _SCHEMA_VERSION_STATEMENT
     # Last, so every function and trigger above exists before the sweep runs.
     yield _REVOKE_DEFINER_EXECUTE_STATEMENT
 
@@ -9860,8 +9946,10 @@ async def create_postgres_schema(
         apply_lock_wait_ms: How long to wait for another initializer that holds the schema-init lock.
 
     Returns:
-        Number of failed schema statements (0 means all succeeded; every statement counts as failed
-        when the schema-init lock could not be taken). Apart from waiting up to `apply_lock_wait_ms`
+        Number of failed schema statements plus declared columns the catalog does not match (0 means
+        every statement succeeded and every declared column has its declared type, nullability and
+        default; see `groovemap_schema.declared_columns`). Every statement counts as failed when the
+        schema-init lock could not be taken. Apart from waiting up to `apply_lock_wait_ms`
         for another initializer, the init never waits on another transaction for longer than
         `lock_timeout_ms * lock_attempts` plus the pauses.
     """
@@ -9935,6 +10023,9 @@ async def _apply_schema_under_lock(
             failure_count += await _apply_vector_schema(cursor)
             failure_count += await _apply_pg_stat_statements(cursor)
         failure_count += refused_drops
+        # Exit 0 is deployment's readiness signal, so it has to mean the database matches this schema,
+        # not only that no statement raised: an idempotent rerun leaves a hand-altered column as it is.
+        failure_count += await _verify_and_record(cursor, failure_count)
     finally:
         await _reset_lock_timeout(cursor)
     return success_count, failure_count

@@ -1,8 +1,9 @@
 # Runtime configuration
 
 The `database-schema` image is a one-shot initializer. It exits successfully only after
-the PostgreSQL database exists and both the PostgreSQL and Neo4j schemas have been
-applied. The deployment stack waits for that successful exit before starting dependent
+the PostgreSQL database exists, both the PostgreSQL and Neo4j schemas have been
+applied, and every declared PostgreSQL table column matches the catalog (see
+[declared columns](architecture.md#declared-columns-and-the-applied-version)). The deployment stack waits for that successful exit before starting dependent
 services.
 
 | Variable | Default | Purpose |
@@ -146,7 +147,9 @@ The published image is `ghcr.io/groovemap-music/database-schema`. It runs as num
 group `1000:1000`, declares `/logs` as its volume, and launches `database-schema` directly as
 its entrypoint. It exposes no port and defines no Docker health check: completion status is the
 only health signal. A zero exit means database creation (when needed) and both schema families
-succeeded; any connection, connectivity, or statement failure produces a nonzero exit.
+succeeded, and that the PostgreSQL catalog has every declared column as declared; any connection,
+connectivity, or statement failure, or a column whose type, nullability or default differs, produces
+a nonzero exit. A clean apply records the package version in `public.database_schema_version`.
 
 Image builds accept an exact 40-character lowercase Git commit as `VCS_REF` and refuse modified
 tracked source. The resulting OCI labels record that revision, the package version, the source

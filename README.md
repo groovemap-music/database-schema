@@ -32,7 +32,9 @@ database-schema --version
 
 Running `database-schema` without an informational option applies the schemas. It returns zero
 only after PostgreSQL and Neo4j both succeed; deployment uses that exit status as its readiness
-dependency.
+dependency. On PostgreSQL, success also means every declared table column has its declared type,
+nullability and default once the statements have run, and the package version is then recorded in
+`public.database_schema_version`. See [declared columns](docs/architecture.md#declared-columns-and-the-applied-version).
 
 ## Checks and tests
 
