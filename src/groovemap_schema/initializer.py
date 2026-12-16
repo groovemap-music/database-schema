@@ -191,21 +191,38 @@ def _postgres_connection_params() -> dict[str, Any]:
     }
 
 
+_DATABASE_EXISTS_QUERY = "SELECT 1 FROM pg_database WHERE datname = %s"
+
+
 def _ensure_postgres_database(params: dict[str, Any]) -> None:
-    """Create the target PostgreSQL database when it does not yet exist."""
+    """Create the target PostgreSQL database when it does not yet exist.
+
+    Another initializer may create it between the check and the `CREATE DATABASE`. That is the
+    outcome this step wants, so it counts as success: `DuplicateDatabase` (42P04) when the other
+    creation committed before ours started, and a `UniqueViolation` (23505) on
+    `pg_database_datname_index` when both were in flight at once, which is what a real race on
+    PostgreSQL 19 reports. Either is accepted only once `pg_database` shows the database exists.
+    """
     admin_params = {**params, "dbname": "postgres"}
     logger.info("Ensuring PostgreSQL database exists", database=POSTGRES_DATABASE)
     with (
         psycopg.connect(**admin_params, autocommit=True) as connection,
         connection.cursor() as cursor,
     ):
-        cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (POSTGRES_DATABASE,))
+        cursor.execute(_DATABASE_EXISTS_QUERY, (POSTGRES_DATABASE,))
         if cursor.fetchone():
             logger.info("PostgreSQL database already exists", database=POSTGRES_DATABASE)
             return
-        cursor.execute(  # nosemgrep: identifier is escaped by psycopg.sql.Identifier
-            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(POSTGRES_DATABASE))
-        )
+        try:
+            cursor.execute(  # nosemgrep: identifier is escaped by psycopg.sql.Identifier
+                sql.SQL("CREATE DATABASE {}").format(sql.Identifier(POSTGRES_DATABASE))
+            )
+        except (psycopg.errors.DuplicateDatabase, psycopg.errors.UniqueViolation) as error:
+            cursor.execute(_DATABASE_EXISTS_QUERY, (POSTGRES_DATABASE,))
+            if not cursor.fetchone():
+                raise
+            logger.info("PostgreSQL database was created by another initializer", database=POSTGRES_DATABASE, sqlstate=error.sqlstate)
+            return
         logger.info("PostgreSQL database created", database=POSTGRES_DATABASE)
 
 

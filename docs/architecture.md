@@ -61,6 +61,46 @@ healthy.
 The image runs as numeric user and group `1000:1000`, writes its file log under `/logs` (optional outside the
 container), and is named `ghcr.io/groovemap-music/database-schema` when released.
 
+### Initializers started together
+
+Several initializers may run at once against one database: a restart loop, two replicas, or a
+manual run during a deploy. Every one of them exits 0 and the schema they leave is the one a single
+run builds. Until gm-database-schema-pngu that was not so. `IF NOT EXISTS` does not cover two
+sessions creating the same object at the same moment: both see it missing, both create it, and the
+loser fails on a catalog unique index. Three processes started together against a missing database
+left two exiting 1 at `Failed to ensure PostgreSQL database exists`. Against an empty database all
+three exited 1 with 230-254 failed statements each (`pg_type_typname_nsp_index`,
+`pg_class_relname_nsp_index`, `pg_proc_proname_args_nsp_index`, `tuple concurrently updated`,
+`trigger ... already exists`).
+
+- **The database.** A `CREATE DATABASE` that loses the race to another initializer counts as
+  success once `pg_database` shows the database. PostgreSQL 19 reports the loss as a
+  `UniqueViolation` on `pg_database_datname_index` (23505) when both creations are in flight, and as
+  `DuplicateDatabase` (42P04) when the other one committed first. Any other error still fails.
+- **The PostgreSQL apply.** `create_postgres_schema` holds one session advisory lock for its whole
+  run, `pg_advisory_lock(hashtextextended('groovemap:schema-init', 0))`, taken before the
+  retired-table row counts and released after the last statement. A second initializer logs
+  `another initializer is applying the schema to this database`, waits for the first, and then
+  applies against a finished schema, which skips every index and column and creates nothing. The
+  lock is scoped to the database and queues only other initializers, never a reader or writer of a
+  table. The wait is bounded by its own `lock_timeout`, 15 minutes
+  (`SCHEMA_INIT_APPLY_LOCK_WAIT_MS`), separate from the 2 s per-statement timeout below. An
+  initializer that cannot get the lock in that time applies nothing, counts every statement as
+  failed and exits 1. The lock is a session lock, so the init needs a direct or session-mode pooled
+  connection, as its session `lock_timeout` already did. A transaction-mode pooler would release it
+  between statements.
+- **The Neo4j apply.** Neo4j has no advisory lock. A statement that fails with
+  `EquivalentSchemaRuleAlreadyExists` means another initializer has just created that exact rule,
+  with the same name and definition, so it counts as applied. A rule with the same name and a different
+  definition reports a different code and still fails. A transient error, such as the
+  `DeadlockDetected` two schema transactions on one label produce, is retried up to 5 times
+  (`SCHEMA_INIT_TRANSIENT_ATTEMPTS`) with a growing pause.
+
+`tests/integration/test_concurrent_initializers.py` starts three real initializer processes at once
+against a missing database, an empty database, and an empty Neo4j schema. It requires every process
+to exit 0 with 0 failed statements, and the PostgreSQL catalog to match one built by a single,
+uncontended run. On the code before this change it reproduces the failures above.
+
 ## Integration tiers
 
 The real-engine proof runs through one script, `scripts/test-integration.sh`. The script
@@ -991,7 +1031,8 @@ Two changes, neither of which changes what the schema is:
    keyword arguments of `create_postgres_schema`.
 
 The bound, stated: schema init waits on another transaction for at most
-`lock_timeout x attempts` plus the pauses (about 8 s by default) before it fails, and a reader
+`lock_timeout x attempts` plus the pauses (about 8 s by default) before it fails (apart from waiting
+for another initializer to finish; see "Initializers started together"), and a reader
 queued behind one of its statements waits at most one `lock_timeout` (2 s), not the other
 transaction's lifetime. The reader stall is bounded, not zero, which is why the instruction below
 is to apply an upgrade that needs a lock when the job is not running.

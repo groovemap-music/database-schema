@@ -8,6 +8,8 @@ Schema-init adds a nullable `dump_version TEXT` column to the Discogs `artists`,
 
 A schema-init rerun against a finished schema no longer fails when a transaction is open on `artists`, `labels`, `masters` or `releases`. The `updated_at` and `gm_item_id` indexes and the `gm_item_id` column on those four tables were always re-sent, so a reader such as a backup made the rerun wait for `ACCESS EXCLUSIVE`, and a writer such as the loader made it wait for `SHARE`. After 3 lock timeouts the init stopped with exit 1, which the deployment reads as not ready. A rerun now finds those objects already present and skips them, as it does for every other index and column. No row or definition changes, and there is no manual step.
 
+Schema-init no longer fails when several copies start at once, as happens with a restart loop or two replicas. Before, a `CREATE DATABASE` that lost the race failed the losers, and against an empty database every copy exited 1 with hundreds of catalog unique-violation errors. Now the PostgreSQL apply holds a session advisory lock on the database, so a second copy waits up to 15 minutes for the first and then finds every object present. A `CREATE DATABASE` that another copy won counts as success. On Neo4j, a rule another copy has just created counts as applied, and a transient deadlock is retried. Every copy exits 0 and the schema matches what a single run builds. The lock needs a direct or session-mode pooled PostgreSQL connection, as the init's session `lock_timeout` already did. No schema, configuration or manual step changes.
+
 ## v0.17.0 (2026-12-01)
 
 ### Release notes

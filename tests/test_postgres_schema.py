@@ -8,6 +8,8 @@ import pytest
 
 from groovemap_schema.postgres import (
     _ACTIVITY_STATEMENTS,
+    _APPLY_TRY_LOCK_QUERY,
+    _APPLY_UNLOCK_QUERY,
     _ARTIST_EMBEDDING_RELEASES_CLEAR_CURRENT_SQL,
     _ARTIST_EMBEDDING_RELEASES_CURRENT_INDEX,
     _ARTIST_EMBEDDING_RELEASES_IS_CURRENT_QUERY,
@@ -73,6 +75,18 @@ from groovemap_schema.postgres import (
 _PROBED_STATEMENTS = sum(1 for _name, statement in _schema_statements() if _noop_probe(statement) is not None)
 
 
+def _fixture_fetchone(cursor: Any) -> tuple[bool]:
+    """Answer the last query the way a lone initializer's session would.
+
+    The schema-init advisory lock is free, so trying it and releasing it both read True; every
+    other probe reads the fixture's closed default, False. Looks the query up at call time, so a
+    test that swaps in its own `execute` still gets the lock.
+    """
+    awaited = cursor.execute.await_args
+    query = str(awaited.args[0]) if awaited and awaited.args else ""
+    return (query in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY},)
+
+
 @pytest.fixture
 def mock_pool() -> MagicMock:
     """Mock AsyncPostgreSQLPool with async context manager support."""
@@ -85,7 +99,7 @@ def mock_pool() -> MagicMock:
     # Closed by default, like the property graph switch being off: the vector
     # extension and CREATEROLE probes both read a falsy first column, so
     # `_apply_vector_schema` skips its statements unless a test overrides this.
-    mock_cursor.fetchone = AsyncMock(return_value=(False,))
+    mock_cursor.fetchone = AsyncMock(side_effect=lambda: _fixture_fetchone(mock_cursor))
     mock_cursor.fetchall = AsyncMock(return_value=[])
     mock_conn.__aenter__ = AsyncMock(return_value=mock_conn)
     mock_conn.__aexit__ = AsyncMock(return_value=False)
@@ -396,6 +410,8 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -408,7 +424,9 @@ class TestCreatePostgresSchema:
         async def flaky(*args: Any, **kwargs: Any) -> None:  # noqa: ARG001
             nonlocal call_count
             call_count += 1
-            bookkeeping = str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS", "SELECT to_regclass"))
+            bookkeeping = (
+                str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS", "SELECT to_regclass", "SELECT pg_catalog.pg_"))
+            )
             if call_count % 4 == 0 and not bookkeeping:
                 raise Exception("Simulated PostgreSQL error")
 
@@ -450,6 +468,8 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -511,12 +531,18 @@ class TestCreatePostgresSchema:
 
     @pytest.mark.asyncio
     async def test_all_fail_gracefully(self, mock_pool: MagicMock) -> None:
-        """All statements failing should not raise — schema init is best-effort."""
+        """All statements failing should not raise — schema init is best-effort once it holds the lock."""
         cursor = mock_pool.connection.return_value.__aenter__.return_value.cursor.return_value
-        cursor.execute = AsyncMock(side_effect=Exception("PostgreSQL unavailable"))
+
+        async def fail_all_but_the_lock(stmt: Any, *_: Any, **__: Any) -> None:
+            if stmt not in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY}:
+                raise Exception("PostgreSQL unavailable")
+
+        cursor.execute = AsyncMock(side_effect=fail_all_but_the_lock)
 
         # Must not raise
-        await create_postgres_schema(mock_pool)
+        failures = await create_postgres_schema(mock_pool)
+        assert failures > 0
 
         expected_calls = (
             len(_ENTITY_TABLES) * 6
@@ -548,6 +574,8 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
         )
         assert cursor.execute.await_count == expected_calls
 
