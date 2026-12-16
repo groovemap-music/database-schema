@@ -19,8 +19,15 @@ orchestration.
 mise install          # pins python, uv, just, and gitleaks
 just setup            # installs dependencies from the lockfile
 just check            # the full gate; never touches a live database
-just test-integration # needs Docker; real PostgreSQL 19 and Neo4j
+just test-integration # needs Docker and the network; real PostgreSQL 19 and Neo4j
 ```
+
+`just test-integration` needs the network. It downloads the pinned Neo4j image the first time,
+and it builds pgvector from source: the build's `apk add` reaches the Alpine package index and its
+`git clone` fetches pgvector from GitHub, unless Docker's build cache already holds that step. On
+a machine without that access but with the pinned Neo4j image already present,
+`just test-integration-neo4j` runs the Neo4j half on its own. It pulls and builds nothing, and
+starts no PostgreSQL. The PostgreSQL and pgvector half runs only in `just test-integration`.
 
 The installed command has a local-only help and version surface that does not contact a
 database:
@@ -42,7 +49,8 @@ nullability and default once the statements have run, and the package version is
 | --- | --- |
 | `just check` | Formatting, lint, type checking, coverage, compatibility and repository checks, package/install verification, license checks, secret scanning, and a non-mutating version-bump preview |
 | `just test`, `just build`, `just install-check` | Individual pieces of `just check` |
-| `just test-integration` | Required tier. Starts disposable, loopback-only PostgreSQL 19 (with pgvector) and Neo4j containers |
+| `just test-integration` | Required tier. Starts disposable, loopback-only PostgreSQL 19 (with pgvector) and Neo4j containers. Needs the network: pulls the pinned Neo4j image if absent and builds pgvector from source |
+| `just test-integration-neo4j` | The Neo4j half alone, offline: the `neo4j_only` tests against the pinned Neo4j image already present. Not the merge gate |
 | `just image` | Builds and verifies the local one-shot image |
 | `just release-dry-run` | `just check` plus release-artifact validation |
 | `just audit` | Network vulnerability audit; outside the fast gate on purpose |

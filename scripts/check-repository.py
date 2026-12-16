@@ -171,6 +171,10 @@ test_integration_recipe = (
     "    bash scripts/test-integration.sh\n\n"
 )
 require(
+    "\ntest-integration-neo4j *args:\n    INTEGRATION_STORES=neo4j INTEGRATION_PULL=never bash scripts/test-integration.sh {{args}}\n\n" in justfile,
+    "just test-integration-neo4j must run the shared script for Neo4j alone, building and pulling nothing",
+)
+require(
     test_integration_recipe in justfile,
     "just test-integration must build pgvector onto the digest-pinned PostgreSQL 19 image, then run the shared script",
 )
@@ -247,6 +251,10 @@ docs_index = (ROOT / "docs/README.md").read_text()
 contracts_readme = (ROOT / "contracts/README.md").read_text()
 require("docs/README.md" in readme, "README must link the repository documentation index")
 require("just test-integration" in readme, "README must name the integration tier")
+require(
+    "just test-integration-neo4j" in readme and "Alpine package index" in readme and "pinned Neo4j image" in readme,
+    "README must say the integration tier needs the network and name the offline Neo4j-only run",
+)
 require("test-integration-pg19" not in readme, "README must not name the retired PostgreSQL 19 beta tier")
 require("architecture.md" in docs_index and "runtime-configuration.md" in docs_index, "documentation index is incomplete")
 for stale in ("SimplicityGuy", "schema-init"):

@@ -41,6 +41,7 @@ REPOSITORY_EXTENSIONS = {
     "prepare-runtime-wheel",
     "repository-check",
     "test-integration",
+    "test-integration-neo4j",
 }
 
 
