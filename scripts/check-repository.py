@@ -12,9 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/groovemap-music/database-schema"
-AUTOMATION_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-CI_AUTOMATION_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
+PYTHON_LIBRARIES_REVISION = "a81314453ac6d72870d415567d0fac330e5a9278"
+# Automation pins are `@<40-lowercase-hex commit> # v<semver>`, so Dependabot can move the SHA
+# release by release. The checker validates that shape, not one fixed revision.
+AUTOMATION_PIN = re.compile(r"[0-9a-f]{40} # v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 
 
 def require(condition: bool, message: str) -> None:
@@ -98,12 +99,15 @@ for fragment in (
 ci = (ROOT / ".github/workflows/ci.yml").read_text()
 release = (ROOT / ".github/workflows/release.yml").read_text()
 require("attestations: write" in release, "release.yml must grant the reusable release attestation permission")
-for workflow_name, workflow, reusable_name, approved_revision in (
-    ("ci.yml", ci, "reusable-ci.yml", CI_AUTOMATION_REVISION),
-    ("release.yml", release, "reusable-release.yml", AUTOMATION_REVISION),
+for workflow_name, workflow, reusable_name in (
+    ("ci.yml", ci, "reusable-ci.yml"),
+    ("release.yml", release, "reusable-release.yml"),
 ):
-    callers = re.findall(rf"uses:\s+groovemap-music/automation/\.github/workflows/{reusable_name}@([^\s]+)", workflow)
-    require(callers == [approved_revision], f"{workflow_name} must pin {reusable_name} to the approved automation commit")
+    callers = re.findall(rf"uses:\s+groovemap-music/automation/\.github/workflows/{reusable_name}@([^\n]*)", workflow)
+    require(
+        len(callers) == 1 and AUTOMATION_PIN.fullmatch(callers[0].rstrip()) is not None,
+        f"{workflow_name} must pin {reusable_name} to a full lowercase commit SHA followed by a '# vX.Y.Z' comment",
+    )
     require("groovemap-music/.github/" not in workflow, f"{workflow_name} retains the superseded shared-workflow repository")
     require("secrets: inherit" not in workflow, f"{workflow_name} must pass only the secrets required by its reusable workflow")
 
