@@ -11,11 +11,11 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CI_REVISION = "8e00573c94eac5e4f9a5cad6b989b51f6572fde5"
-RELEASE_REVISION = "8e00573c94eac5e4f9a5cad6b989b51f6572fde5"
-SUPERSEDED_CI_REVISION = "dbf22ed83d486e9484fc8c6385c7c3e5995700e4"
-SUPERSEDED_RELEASE_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
-SINGLE_PLATFORM_RELEASE_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+# The current automation release, v0.1.0. Dependabot moves the SHA and its comment together.
+PINNED_SHA = "8e00573c94eac5e4f9a5cad6b989b51f6572fde5"
+PINNED = f"{PINNED_SHA} # v0.1.0"
+# A different full SHA with a newer version comment: a Dependabot bump must keep passing.
+BUMPED_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def indexed_fixture(root: Path) -> None:
@@ -43,13 +43,17 @@ def indexed_fixture(root: Path) -> None:
 @pytest.mark.parametrize(
     ("workflow_name", "before", "after", "expected_valid"),
     [
-        pytest.param("ci.yml", CI_REVISION, CI_REVISION, True, id="current-ci-and-release"),
-        pytest.param("ci.yml", CI_REVISION, SUPERSEDED_CI_REVISION, False, id="superseded-ci-rejected"),
-        pytest.param("ci.yml", CI_REVISION, "1" * 40, False, id="foreign-ci-revision-rejected"),
+        pytest.param("ci.yml", PINNED, PINNED, True, id="current-pin-accepted"),
+        pytest.param("release.yml", PINNED, PINNED, True, id="current-release-pin-accepted"),
+        pytest.param("ci.yml", PINNED, f"{BUMPED_SHA} # v0.2.0", True, id="bumped-sha-with-version-comment-accepted"),
+        pytest.param("release.yml", PINNED, f"{BUMPED_SHA} # v1.10.3", True, id="bumped-release-sha-accepted"),
+        pytest.param("ci.yml", PINNED, PINNED_SHA, False, id="missing-version-comment-rejected"),
+        pytest.param("release.yml", PINNED, PINNED_SHA, False, id="missing-version-comment-release-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA[:12]} # v0.1.0", False, id="short-sha-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA.upper()} # v0.1.0", False, id="uppercase-sha-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA} # main", False, id="non-version-comment-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA} # v0.1", False, id="partial-version-comment-rejected"),
         pytest.param("ci.yml", "groovemap-music/automation", "foreign/automation", False, id="foreign-ci-owner-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, SUPERSEDED_RELEASE_REVISION, False, id="superseded-release-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, "1" * 40, False, id="foreign-release-revision-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, SINGLE_PLATFORM_RELEASE_REVISION, False, id="single-platform-release-revision-rejected"),
     ],
 )
 def test_exact_independent_workflow_policy(tmp_path: Path, workflow_name: str, before: str, after: str, expected_valid: bool) -> None:
@@ -73,7 +77,7 @@ def test_exact_independent_workflow_policy(tmp_path: Path, workflow_name: str, b
     else:
         assert result.returncode != 0
         reusable_name = "reusable-ci.yml" if workflow_name == "ci.yml" else "reusable-release.yml"
-        assert f"{workflow_name} must pin {reusable_name} to the approved automation commit" in result.stderr
+        assert f"{workflow_name} must pin {reusable_name} to a full lowercase commit SHA" in result.stderr
 
 
 @pytest.mark.parametrize(
