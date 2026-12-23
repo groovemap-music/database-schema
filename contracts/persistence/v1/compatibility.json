@@ -275,7 +275,7 @@
     "consumers": [
       "catalog-api"
     ],
-    "design_decision": "catalog-api's Identity Ledger works list and density routes computed every release item's event history per request (71.5 s p95 for the default works list at 50% scale, against a 2 s budget), and no index helps because each statement aggregates the whole history before it filters. Four tables hold what those statements compute, a fifth rolls the works list up per UTC day (gm-database-schema-9dcd), and a sixth holds each work's distinct event instants with their neighbours for windowed lists (gm-database-schema-xq8r), all maintained off the request path by one function. They were materialized views until gm-database-schema-xen5: REFRESH recomputes all history whether or not anything changed, and CONCURRENTLY diffs every row, so a materialized view cannot cost less than its history (45 s on lux to produce 4 rows). The definitions remain catalog-api's route SQL with the filters lifted out, as its prototype composed them (scripts/ledger_scale.py, _view_statements, catalog-api 6d744e2); identity_ledger_verify() and the integration suite pin the tables to them. They are declared after the graph statements because the capture triggers and the refresh reach graph.derived_from.",
+    "design_decision": "catalog-api's Identity Ledger works list and density routes computed every release item's event history per request (71.5 s p95 for the default works list at 50% scale, against a 2 s budget), and no index helps because each statement aggregates the whole history before it filters. Four tables hold what those statements compute, a fifth rolls the works list up per UTC day, and a sixth holds each work's distinct event instants with their neighbours for windowed lists, all maintained off the request path by one function. They were materialized views until a later release replaced them with tables: REFRESH recomputes all history whether or not anything changed, and CONCURRENTLY diffs every row, so a materialized view cannot cost less than its history (45 s on the reference production-scale data set to produce 4 rows). The definitions remain catalog-api's route SQL with the filters lifted out, as its prototype composed them (scripts/ledger_scale.py, _view_statements, catalog-api 6d744e2); identity_ledger_verify() and the integration suite pin the tables to them. They are declared after the graph statements because the capture triggers and the refresh reach graph.derived_from.",
     "introduced_in_contract_version": 1,
     "kind": "additive",
     "populate": "every table is created empty, so applying the schema never runs the whole history inline; identity_ledger_refresh_state holds no row until the first refresh commits, and that row, not the tables' emptiness, answers 'refreshed yet?', because a catalog with no events is empty too; reapplying the schema never empties a table",
@@ -319,15 +319,14 @@
     },
     "retired_views": {
       "identity_ledger_work_summary_day": {
-        "decision": "gm-database-schema-ahg8",
-        "consumer_rollout": "contract phase of expand, migrate consumers, then contract: catalog-api v0.15.2 (gm-catalog-api-l7ek.3) reads identity_ledger_work_events for a windowed works list and no longer reads the per-day rollup, so schema-init drops it. A catalog-api older than v0.15.2 reads this table for a window of full days and fails without it; deployment's reviewed set runs catalog-api v0.15.3. catalog-api's own contract still lists the relation until its follow-up removes it",
+        "consumer_rollout": "contract phase of expand, migrate consumers, then contract: catalog-api v0.15.2 reads identity_ledger_work_events for a windowed works list and no longer reads the per-day rollup, so schema-init drops it. A catalog-api older than v0.15.2 reads this table for a window of full days and fails without it; deployment's reviewed set runs catalog-api v0.15.3. catalog-api's own contract still lists the relation until its follow-up removes it",
         "drop_statement": "DROP TABLE IF EXISTS public.identity_ledger_work_summary_day",
         "indexes_dropped_with_table": [
           "idx_identity_ledger_work_summary_day_key",
           "idx_identity_ledger_work_summary_day_work"
         ],
         "idempotent": "DROP TABLE IF EXISTS: a database that never had the table, or already dropped it, is unchanged. The drop takes a brief ACCESS EXCLUSIVE lock on a table nothing reads. The rebuild and refresh no longer fill it, and the rebuild request no longer checks it, so the upgrade requests no rebuild",
-        "saving": "the table held 5.2M rows and 796 MB on lux; its fill was about 50 s of each full ledger rebuild, which a rebuild no longer spends, and the refresh no longer replaces a dirty work's day rows",
+        "saving": "the table held 5.2M rows and 796 MB on the reference production-scale data set; its fill was about 50 s of each full ledger rebuild, which a rebuild no longer spends, and the refresh no longer replaces a dirty work's day rows",
         "rollback": "previous release's schema apply recreates the table empty, and one identity_ledger_refresh() with identity_ledger_request_rebuild() fills it; derived rows only, so no history is at risk"
       }
     },
@@ -483,7 +482,7 @@
       ],
       "function": "graph.bootstrap_fill",
       "kind": "additive",
-      "note": "A one-off fill deriving every loader-written table from the catalog documents, using the same definitions those relations published as views before they were tables. It is NOT authoritative: the owner recorded against each relation writes it and supersedes this fill on its first pass. It exists so an environment can be populated once, before a loader has run, so a read rewrite is not blocked on the dual-write. Nothing calls it; applying the schema declares it and writes no row. Each relation is emptied and refilled in one transaction, so re-running converges in both directions and a row no document justifies is removed. It reports a row count per relation. graph.artist_member_of is derived from the relations above it rather than from a document, so the fill shares one body with graph.refresh_artist_member_of and the two cannot disagree; graph.vertex_degree is derived the same way, from the ten path relations, and shares its body with graph.refresh_vertex_degree. Those two relations are the ones with a named refresh owner, which the fill does not supersede. One known divergence: a company with no Discogs id is keyed on its name case-folded, and this fill folds with SQL lower where the loader applies Python casefold, so a handful of characters key differently and the loader's row is the correct one. graph.track_credited_on and graph.track_by_artist (gm-database-schema-ug3v) fill from a document's tracklist and each track's sub_tracks, the same shape discogs-sql-loader's own track-level derivation reads; the loader's row is authoritative on any disagreement, exactly as it is for the other twenty-nine."
+      "note": "A one-off fill deriving every loader-written table from the catalog documents, using the same definitions those relations published as views before they were tables. It is NOT authoritative: the owner recorded against each relation writes it and supersedes this fill on its first pass. It exists so an environment can be populated once, before a loader has run, so a read rewrite is not blocked on the dual-write. Nothing calls it; applying the schema declares it and writes no row. Each relation is emptied and refilled in one transaction, so re-running converges in both directions and a row no document justifies is removed. It reports a row count per relation. graph.artist_member_of is derived from the relations above it rather than from a document, so the fill shares one body with graph.refresh_artist_member_of and the two cannot disagree; graph.vertex_degree is derived the same way, from the ten path relations, and shares its body with graph.refresh_vertex_degree. Those two relations are the ones with a named refresh owner, which the fill does not supersede. One known divergence: a company with no Discogs id is keyed on its name case-folded, and this fill folds with SQL lower where the loader applies Python casefold, so a handful of characters key differently and the loader's row is the correct one. graph.track_credited_on and graph.track_by_artist fill from a document's tracklist and each track's sub_tracks, the same shape discogs-sql-loader's own track-level derivation reads; the loader's row is authoritative on any disagreement, exactly as it is for the other twenty-nine."
     },
     "counter_properties": {
       "availability": "unconditional",
@@ -580,7 +579,7 @@
       "introduced_in_contract_version": 1,
       "kind": "additive",
       "migration": "A guarded transaction per relation builds the unique index and any hash index, restores NOT NULL on a free-text column that held it only through the primary key, then drops the primary key and the indexes that stored the raw column. A database already on the v0.6.1 two-hash credit keys has a second guarded transaction per credit relation, which builds the combined key, drops the old one, renames it, and drops the relation's person_name hash index. Both run with the loaders stopped and neither rewrites the table.",
-      "note": "PostgreSQL refuses a btree entry over 2704 bytes after compression, and these columns are free text with no bound, so a credit past the limit could not be stored. Each relation keeps its key columns and its whole value; a UNIQUE index over graph.text_key enforces the key in place of a primary key, and a hash index keeps = on the column where a consumer reads by it, which is same_as alone. The person, company and credited_to hash indexes and graph.person_name_trgm were built for a planned PostgreSQL read of person and company, which went away with catalog-api's PostgreSQL graph backend; schema-init drops them (gm-database-schema-ntr5), and their columns keep NOT NULL. credited_on and track_credited_on never had one, and key both free-text columns through graph.credit_key. No column is added, so a writer's column list is unchanged. A target-less ON CONFLICT DO NOTHING fires on the unique index; an ON CONFLICT naming the columns does not infer it, and none of the loaders uses one.",
+      "note": "PostgreSQL refuses a btree entry over 2704 bytes after compression, and these columns are free text with no bound, so a credit past the limit could not be stored. Each relation keeps its key columns and its whole value; a UNIQUE index over graph.text_key enforces the key in place of a primary key, and a hash index keeps = on the column where a consumer reads by it, which is same_as alone. The person, company and credited_to hash indexes and graph.person_name_trgm were built for a planned PostgreSQL read of person and company, which went away with catalog-api's PostgreSQL graph backend; schema-init drops them, and their columns keep NOT NULL. credited_on and track_credited_on never had one, and key both free-text columns through graph.credit_key. No column is added, so a writer's column list is unchanged. A target-less ON CONFLICT DO NOTHING fires on the unique index; an ON CONFLICT naming the columns does not infer it, and none of the loaders uses one.",
       "relations": {
         "company": {
           "key": [
@@ -697,7 +696,7 @@
         "source"
       ],
       "kind": "additive",
-      "note": "Neo4j holds a Discogs band membership and a MusicBrainz member-of-band assertion in one MEMBER_OF relationship space, so shortestPath traverses both without knowing which is which. On the relational side they are two relations in two key spaces: graph.member_of is Discogs-only and keyed on Discogs artist ids, while the MusicBrainz half lives in musicbrainz.relationships keyed on MBIDs and reaches a Discogs id only through musicbrainz.artists.discogs_artist_id. Spike gm-database-schema-gkt.1 measured 22,577 Discogs rows against 36,189 MusicBrainz ones, so 61.6% of that edge class is MusicBrainz provenance and a traversal over graph.member_of alone returns different paths from the Cypher it replaces. This relation resolves the crossing once at build time, with source in the key so the same membership asserted by both providers is two rows rather than a collision. It binds no property-graph label: a second artist-to-artist edge label overlapping member_of would double-count every Discogs membership in a pattern that matched both. The refresh is truncate-and-insert, so it converges in both directions and reports a row count per provenance; discogs-sql-loader calls it on the extraction_complete latch it already handles, the same latch the counter relations are recomputed on.",
+      "note": "Neo4j holds a Discogs band membership and a MusicBrainz member-of-band assertion in one MEMBER_OF relationship space, so shortestPath traverses both without knowing which is which. On the relational side they are two relations in two key spaces: graph.member_of is Discogs-only and keyed on Discogs artist ids, while the MusicBrainz half lives in musicbrainz.relationships keyed on MBIDs and reaches a Discogs id only through musicbrainz.artists.discogs_artist_id. A spike measured 22,577 Discogs rows against 36,189 MusicBrainz ones, so 61.6% of that edge class is MusicBrainz provenance and a traversal over graph.member_of alone returns different paths from the Cypher it replaces. This relation resolves the crossing once at build time, with source in the key so the same membership asserted by both providers is two rows rather than a collision. It binds no property-graph label: a second artist-to-artist edge label overlapping member_of would double-count every Discogs membership in a pattern that matched both. The refresh is truncate-and-insert, so it converges in both directions and reports a row count per provenance; discogs-sql-loader calls it on the extraction_complete latch it already handles, the same latch the counter relations are recomputed on.",
       "refresh_latch": "extraction_complete",
       "refresh_lock": {
         "kind": "pg_advisory_xact_lock",
@@ -717,7 +716,7 @@
     "neo4j_only": {
       "availability": "unconditional",
       "kind": "additive",
-      "decision": "Recorded as Neo4j-only, not published relationally. No relational reader of any of these is known today, and publishing a relation of about 5.0M rows (the distinct-pairs count from Postgres; lux has no HAS_STYLE edges yet) with no reader and no writer would add load cost for nothing. Publishing them later is additive; would_publish_as names the shape a later bead would add.",
+      "decision": "Recorded as Neo4j-only, not published relationally. No relational reader of any of these is known today, and publishing a relation of about 5.0M rows (the distinct-pairs count from Postgres; the reference graph has no HAS_STYLE edges yet) with no reader and no writer would add load cost for nothing. Publishing them later is additive; would_publish_as names the shape a later bead would add.",
       "artist_properties": {
         "label": "artist",
         "published": [
@@ -741,7 +740,7 @@
           ],
           "writer": "discogs-graph-enricher (post-import maintenance)",
           "cardinality": "one per label and style, no cap",
-          "observed_count": "about 5.0M distinct (label, style) pairs, counted from Postgres; lux has no HAS_STYLE edges yet",
+          "observed_count": "about 5.0M distinct (label, style) pairs, counted from Postgres; the reference graph has no HAS_STYLE edges yet",
           "in_shortest_path_types": false,
           "effect_on_path_surface": "None. HAS_STYLE is outside the relationship types graph.find_shortest_path walks, so that function, graph_path rels and edge_relations are unchanged.",
           "would_publish_as": "a loader-written graph.label_style table keyed (label_id, style_name) carrying release_count, derived from graph.on_label and graph.in_style"
@@ -774,7 +773,7 @@
       "function": "graph.find_shortest_path",
       "kind": "additive",
       "nodes": "One entry per vertex from the source to the target, each the pair kind:key. The key half is what the Cypher returns per node, coalesce(node.id, node.name), so a Genre or a Style is its name and every other vertex is its Discogs id; the kind half is the one-byte discriminator graph.vertex_degree is keyed on. The pair is what makes the answer unambiguous, because an Artist and a Release can hold the same numeric key and a bare id could not say which vertex a hop went through.",
-      "note": "The one Cypher call this schema cannot express as a view: shortestPath over BY|ON|IS|ALIAS_OF|MEMBER_OF|DERIVED_FROM, ported from spike gm-database-schema-gkt.1's prototype. It is a vertex-at-a-time bidirectional search. It expands one vertex of the smaller-summed-degree frontier at a time in ascending graph.vertex_degree order, probes each expanded vertex against the whole of the opposite seen set, and returns at first touch. First touch is exact because the probe compares against the opposite SEEN set rather than the opposite FRONTIER: with df and db the depths each side is complete to, a touch at depth b <= db from a frontier vertex at df witnesses a walk of length df + 1 + b, the invariant says no path of length <= df + db exists, and the two bounds meet at df + db + 1. A side's completed depth therefore advances only when its level finishes, the expansion writes rows for the side being expanded and no other so the opposite seen set is frozen for the level, and the distance is read off the recorded depths rather than asserted, so a mistake in that argument shows up as a disagreement with Neo4j instead of as a silently wrong answer. It writes no graph relation and no persistent relation of any kind: its only state is one session-scoped seen set. A search that finds nothing returns one row with found false and the other three columns null, where the Cypher returns no row at all. The depth clamp is catalog-api's MIN_PATH_DEPTH, MAX_PATH_DEPTH and DEFAULT_PATH_DEPTH unchanged; spike gm-database-schema-gkt.1 recommended a cap of 4 instead, because at cap 10 a distance-6 pair costs 4.1 s on its cloud machine against 10.5 ms at cap 4 and nothing in the catalog is answerable at 5 or 6 inside the request budget. The owner chose 10 anyway, for exact parity with the Cypher this replaces, and accepts seconds beyond depth 4 for it; lowering the default is a change to the callers' contract rather than to this function.",
+      "note": "The one Cypher call this schema cannot express as a view: shortestPath over BY|ON|IS|ALIAS_OF|MEMBER_OF|DERIVED_FROM, ported from the spike's prototype. It is a vertex-at-a-time bidirectional search. It expands one vertex of the smaller-summed-degree frontier at a time in ascending graph.vertex_degree order, probes each expanded vertex against the whole of the opposite seen set, and returns at first touch. First touch is exact because the probe compares against the opposite SEEN set rather than the opposite FRONTIER: with df and db the depths each side is complete to, a touch at depth b <= db from a frontier vertex at df witnesses a walk of length df + 1 + b, the invariant says no path of length <= df + db exists, and the two bounds meet at df + db + 1. A side's completed depth therefore advances only when its level finishes, the expansion writes rows for the side being expanded and no other so the opposite seen set is frozen for the level, and the distance is read off the recorded depths rather than asserted, so a mistake in that argument shows up as a disagreement with Neo4j instead of as a silently wrong answer. It writes no graph relation and no persistent relation of any kind: its only state is one session-scoped seen set. A search that finds nothing returns one row with found false and the other three columns null, where the Cypher returns no row at all. The depth clamp is catalog-api's MIN_PATH_DEPTH, MAX_PATH_DEPTH and DEFAULT_PATH_DEPTH unchanged; that spike recommended a cap of 4 instead, because at cap 10 a distance-6 pair costs 4.1 s on its cloud machine against 10.5 ms at cap 4 and nothing in the catalog is answerable at 5 or 6 inside the request budget. The owner chose 10 anyway, for exact parity with the Cypher this replaces, and accepts seconds beyond depth 4 for it; lowering the default is a change to the callers' contract rather than to this function.",
       "reads": [
         "graph.vertex_degree"
       ],
@@ -1092,7 +1091,7 @@
         "key"
       ],
       "kind": "additive",
-      "note": "One bigint per vertex of the path traversal surface, holding its undirected degree. It decides expansion order only - which side of a bidirectional search to expand next, and which vertex of that side's frontier to expand first - and changes no answer. Spike gm-database-schema-gkt.1 measured the distance-5 variance falling from 1,774 ms to 334 ms with it and unchanged answers; it does not help distance 6 and made it slightly worse, so it is a variance reducer rather than a fix. It is 97 MB at catalog scale against the 1,649 MB spike gm-database-schema-9c8.3 priced for a dense adjacency copy. kind is a one-byte discriminator rather than a prefix on the key because the pathfinder's node identity is the pair and an equality on a concatenated token cannot use the edge tables' text indexes. Only a vertex carrying an edge has a row; a lookup that misses reads as degree zero. A membership both provenances assert counts twice, because graph.artist_member_of carries source in its key and an expansion of that vertex really does scan two rows. It binds no property-graph label: it is an ordering heuristic for the path functions, not a property of any Neo4j node. The refresh is truncate-and-insert, so it converges in both directions and reports a row count per vertex kind; discogs-sql-loader calls it on the extraction_complete latch it already handles, the same latch the counter relations are recomputed on and after graph.refresh_artist_member_of, which writes one of the ten relations it sums.",
+      "note": "One bigint per vertex of the path traversal surface, holding its undirected degree. It decides expansion order only - which side of a bidirectional search to expand next, and which vertex of that side's frontier to expand first - and changes no answer. A spike measured the distance-5 variance falling from 1,774 ms to 334 ms with it and unchanged answers; it does not help distance 6 and made it slightly worse, so it is a variance reducer rather than a fix. It is 97 MB at catalog scale against the 1,649 MB that a separate spike priced for a dense adjacency copy. kind is a one-byte discriminator rather than a prefix on the key because the pathfinder's node identity is the pair and an equality on a concatenated token cannot use the edge tables' text indexes. Only a vertex carrying an edge has a row; a lookup that misses reads as degree zero. A membership both provenances assert counts twice, because graph.artist_member_of carries source in its key and an expansion of that vertex really does scan two rows. It binds no property-graph label: it is an ordering heuristic for the path functions, not a property of any Neo4j node. The refresh is truncate-and-insert, so it converges in both directions and reports a row count per vertex kind; discogs-sql-loader calls it on the extraction_complete latch it already handles, the same latch the counter relations are recomputed on and after graph.refresh_artist_member_of, which writes one of the ten relations it sums.",
       "refresh_latch": "extraction_complete",
       "refresh_lock": {
         "kind": "pg_advisory_xact_lock",
@@ -1151,7 +1150,7 @@
       "catalog-api"
     ],
     "consumer_rollout": "expand phase: catalog-api ranks, year-filters and decade-facets masters by master_search only after master_search_drift() reports no missing rows on that database; until then it keeps reading masters.data through idx_masters_fts, which this change leaves in place",
-    "design_decision": "Master search and the masters half of the decade facet computed to_tsvector over masters.data for every match and read each match's heap row of whole documents (lux: 2.6M masters, 2.4 GB of heap at about nine a page; 'love' 71,692 matches, 69,224 buffers for the ranked branch, 0.97 per match). A side table built by the same generator as release_search holds the vector and the year, so a ranking or a facet reads a narrow row per match and reads masters only for the rows that survive its LIMIT; on a lux-shaped 2.6M-row sample 'love' falls from 1.05 to 0.38 buffers per match (2.8x) and from 6.6 s to 0.18 s cold, with the same 40 results in the same order; a side table rather than columns on masters for the reasons release_search gives (gm-database-schema-nu0c)",
+    "design_decision": "Master search and the masters half of the decade facet computed to_tsvector over masters.data for every match and read each match's heap row of whole documents (reference production-scale data set: 2.6M masters, 2.4 GB of heap at about nine a page; 'love' 71,692 matches, 69,224 buffers for the ranked branch, 0.97 per match). A side table built by the same generator as release_search holds the vector and the year, so a ranking or a facet reads a narrow row per match and reads masters only for the rows that survive its LIMIT; on a production-shaped 2.6M-row sample 'love' falls from 1.05 to 0.38 buffers per match (2.8x) and from 6.6 s to 0.18 s cold, with the same 40 results in the same order; a side table rather than columns on masters for the reasons release_search gives",
     "drift": "public.master_search_drift() RETURNS TABLE (missing bigint, orphaned bigint, stale bigint); missing and orphaned read keys only, stale recomputes every vector and year together and so reads every document",
     "index": "idx_master_search_title_tsv ON public.master_search USING GIN (title_tsv)",
     "introduced_in_contract_version": 1,
@@ -1218,26 +1217,22 @@
       {
         "phase": "expand",
         "step": "database-schema adds musicbrainz.relationship_key and the unique index musicbrainz.relationships_key beside the constraint",
-        "shipped_in": "database-schema v0.8.0 or earlier",
-        "tracked_in": "gm-database-schema-ngw9"
+        "shipped_in": "database-schema v0.8.0 or earlier"
       },
       {
         "phase": "migrate",
         "step": "musicbrainz-sql-loader moves its conflict target to the expression",
-        "requires": "musicbrainz-sql-loader v0.6.0 or later, deployed and running",
-        "tracked_in": "gm-musicbrainz-sql-loader-1twk"
+        "requires": "musicbrainz-sql-loader v0.6.0 or later, deployed and running"
       },
       {
         "phase": "contract",
         "step": "database-schema drops relationships_natural_key",
-        "requires": "no writer still names the eight columns as its conflict target",
-        "tracked_in": "gm-database-schema-00ke"
+        "requires": "no writer still names the eight columns as its conflict target"
       },
       {
         "phase": "enable",
         "step": "MusicBrainz is enabled and the first load runs",
-        "requires": "the contract phase has been applied",
-        "tracked_in": "gm-database-schema-00ke"
+        "requires": "the contract phase has been applied"
       }
     ],
     "note": "The hash key is the old constraint's rule except that attributes is hashed as jsonb text: key order does not matter, but a number keeps its written scale, so 1 and 1.0 are two keys where jsonb equality calls them one. With the constraint retired they are two rows. A NULL value is one key and is distinct from an empty string and from jsonb null. MusicBrainz attributes are strings and arrays of strings, so none is known to hit the scale case. No index leads with source_mbid after the drop: a source_mbid lookup is answered by idx_mb_rels_endpoint_source (source_entity_type, target_entity_type, source_mbid) through PostgreSQL 18's B-tree skip scan.",
@@ -1247,7 +1242,7 @@
     "database-schema"
   ],
   "release_search": {
-    "attributes": "gm-database-schema-1sle: catalog-api's facet and filter inputs, each exactly the expression it evaluates over releases today, so its genre, decade and media facets and its year, genre, media and country filters can read release_search instead of detoasting releases.data per match; nothing is typed or cleaned, so a clause answers the same for every row and no value can make a capture trigger fail",
+    "attributes": "catalog-api's facet and filter inputs, each exactly the expression it evaluates over releases today, so its genre, decade and media facets and its year, genre, media and country filters can read release_search instead of detoasting releases.data per match; nothing is typed or cleaned, so a clause answers the same for every row and no value can make a capture trigger fail",
     "backfill": "CALL public.release_search_backfill(batch_pages integer DEFAULT 1000, first_page bigint DEFAULT 0), run once by the operator outside a transaction block; the initializer never runs it. Each batch takes SHARE on public.release_search (never a lock on releases beyond a read's ACCESS SHARE), so readers never block and a load's trigger waits at most one batch; first_page resumes from its last progress notice; its heap pass upserts, rewriting a row only when one of its values differs, so it fills columns added to a populated table and repairs stale rows; rerunning it is harmless; its SQL runs in step functions with a pinned search_path, and PUBLIC has no EXECUTE on it or them",
     "columns": {
       "country": "TEXT, data->>'country' of the release, exactly as catalog-api's country filter (= ANY) reads it",
@@ -1262,7 +1257,7 @@
     "consumers": [
       "catalog-api"
     ],
-    "design_decision": "Ranking a common title term computed to_tsvector for every match, detoasting the whole releases.data document per match (lux: 'love' 497k matches, about 4.7 buffers each, 16.6 s first run). A side table holds the vector so a ranking reads a row of about 86 bytes per match and reads releases only for the rows that survive its LIMIT. A side table rather than a column on releases: a stored generated column rewrites the table under ACCESS EXCLUSIVE, and a nullable column filled in batches writes a new version of all 19.6M rows into every index on releases, while the side table is created empty and filled without writing to releases (gm-database-schema-fi4a)",
+    "design_decision": "Ranking a common title term computed to_tsvector for every match, detoasting the whole releases.data document per match (reference production-scale data set: 'love' 497k matches, about 4.7 buffers each, 16.6 s first run). A side table holds the vector so a ranking reads a row of about 86 bytes per match and reads releases only for the rows that survive its LIMIT. A side table rather than a column on releases: a stored generated column rewrites the table under ACCESS EXCLUSIVE, and a nullable column filled in batches writes a new version of all 19.6M rows into every index on releases, while the side table is created empty and filled without writing to releases",
     "drift": "public.release_search_drift() RETURNS TABLE (missing bigint, orphaned bigint, stale bigint); missing and orphaned read keys only, stale recomputes every carried column and so reads every document",
     "index": "idx_release_search_title_tsv ON public.release_search USING GIN (title_tsv)",
     "introduced_in_contract_version": 1,
@@ -1280,7 +1275,7 @@
       "discogs-sql-loader",
       "musicbrainz-sql-loader"
     ],
-    "design_decision": "A reload proved a row still upstream by rewriting it for updated_at: discogs-sql-loader's hash gate touched every unchanged row and musicbrainz-sql-loader's upserts rewrite every conflict, because the stale-row purge deletes what updated_at says the extraction did not reach (measured on a lux-shaped releases sample: 230 us and 7.8 KB of WAL a row, 0 HOT; about 150 GB and 75 minutes for lux's 19.6M releases). A seen list records the same fact without the rewrite: the loader appends the row's key, in the transaction that would have touched the row, to a narrow, unlogged, index-free list (14-18 us and under 2 bytes of WAL a row), and the purge deletes a row only when it is older than the extraction AND not in the list. One design for both loaders, by operator decision 2026-11-04 (gm-database-schema-uw6d, gm-discogs-sql-loader-g77f, gm-musicbrainz-sql-loader-3osm).",
+    "design_decision": "A reload proved a row still upstream by rewriting it for updated_at: discogs-sql-loader's hash gate touched every unchanged row and musicbrainz-sql-loader's upserts rewrite every conflict, because the stale-row purge deletes what updated_at says the extraction did not reach (measured on a production-shaped releases sample: 230 us and 7.8 KB of WAL a row, 0 HOT; about 150 GB and 75 minutes for 19.6M releases). A seen list records the same fact without the rewrite: the loader appends the row's key, in the transaction that would have touched the row, to a narrow, unlogged, index-free list (14-18 us and under 2 bytes of WAL a row), and the purge deletes a row only when it is older than the extraction AND not in the list. One design for both loaders, by operator decision 2026-11-04.",
     "schema": "loader_seen",
     "lists": {
       "loader_seen.discogs_artists": {
@@ -1346,29 +1341,25 @@
     "consumer_rollout": [
       {
         "phase": "expand",
-        "step": "database-schema adds loader_seen; the initializer starts every list once, when it creates it",
-        "tracked_in": "gm-database-schema-uw6d"
+        "step": "database-schema adds loader_seen; the initializer starts every list once, when it creates it"
       },
       {
         "phase": "shadow",
-        "step": "each loader appends, keeps the touch and the updated_at purge, and logs loader_seen.<list>_shadow at every purge for one full reload",
-        "tracked_in": "gm-discogs-sql-loader-g77f, gm-musicbrainz-sql-loader-3osm"
+        "step": "each loader appends, keeps the touch and the updated_at purge, and logs loader_seen.<list>_shadow at every purge for one full reload"
       },
       {
         "phase": "switch",
-        "step": "with operator approval, once a shadow reload reports refreshed_not_seen = 0 and touch_purge = seen_purge (or every difference explained): stop touching unchanged rows and purge from loader_seen.<list>_stale",
-        "tracked_in": "gm-discogs-sql-loader-g77f, gm-musicbrainz-sql-loader-3osm"
+        "step": "with operator approval, once a shadow reload reports refreshed_not_seen = 0 and touch_purge = seen_purge (or every difference explained): stop touching unchanged rows and purge from loader_seen.<list>_stale"
       },
       {
         "phase": "contract",
-        "step": "drop idx_<table>_updated_at if no reader remains; a separate database-schema change",
-        "tracked_in": "not yet filed"
+        "step": "drop idx_<table>_updated_at if no reader remains; a separate database-schema change"
       }
     ],
     "rollback": "a loader switches back to the touch and the updated_at purge by configuration; the first purge after switching back still sees every unchanged row as stale, so it must be a reload with the touch on, not a purge of the reload that ran without it. The schema's own rollback is SEEN_LIST_ROLLBACK_STATEMENTS: DROP SCHEMA loader_seen CASCADE and drop musicbrainz.external_link_key; no other relation reads them"
   },
   "retired_relations": {
-    "consumer_rollout": "contract phase of expand, migrate consumers, then contract: catalog-api stopped writing and reading both tables (gm-catalog-api-gz4r) and operations-console reads queue and service-health history from VictoriaMetrics, so the drop lands only after a catalog-api release containing that removal is deployed",
+    "consumer_rollout": "contract phase of expand, migrate consumers, then contract: catalog-api stopped writing and reading both tables and operations-console reads queue and service-health history from VictoriaMetrics, so the drop lands only after a catalog-api release containing that removal is deployed",
     "data": "historical rows are not migrated; VictoriaMetrics holds the same series at finer resolution for its retention window (ADR 0018)",
     "decision": "design ADR 0018",
     "drop_statements": {
