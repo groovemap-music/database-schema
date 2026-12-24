@@ -204,8 +204,8 @@ for column, declaration, expression in RELEASE_SEARCH_ATTRIBUTES:
 assert set(release_search["columns"]) == {"release_id", "title_tsv", *(column for column, _declaration, _expression in RELEASE_SEARCH_ATTRIBUTES)}
 assert "release_search_capture_update_media" in release_search["maintenance"]
 assert (
-    "CREATE TRIGGER release_search_capture_update_media AFTER UPDATE OF media ON public.releases\n"
-    "        FOR EACH ROW WHEN (OLD.media IS DISTINCT FROM NEW.media)"
+    "CREATE TRIGGER release_search_capture_update_media AFTER UPDATE OF media ON public.releases "
+    "FOR EACH ROW WHEN (OLD.media IS DISTINCT FROM NEW.media)"
 ) in release_search_statements["releases release_search capture triggers"]
 
 # catalog-api ranks and decade-facets masters by public.master_search (gm-database-schema-nu0c):

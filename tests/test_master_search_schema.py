@@ -103,8 +103,8 @@ class TestTheTriggers:
         assert [
             re.search(r"CREATE TRIGGER master_search_capture_(\w+)", line).group(1) for line in _TRIGGERS.splitlines() if "CREATE TRIGGER" in line
         ] == list(_SEARCH_TRIGGERS)
-        assert "WHERE tgrelid = 'public.masters'::regclass" in _TRIGGERS
-        assert f") = {len(_SEARCH_TRIGGERS)} THEN\n        RETURN;" in _TRIGGERS
+        assert "existing.tgrelid = 'public.masters'::pg_catalog.regclass" in _TRIGGERS
+        assert "IF stale IS NULL THEN\n        RETURN;" in _TRIGGERS
         assert _TRIGGERS.index("RETURN;") < _TRIGGERS.index("DROP TRIGGER")
 
     def test_capture_functions_run_as_their_owner_with_a_pinned_search_path(self) -> None:
