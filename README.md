@@ -43,6 +43,54 @@ dependency. On PostgreSQL, success also means every declared table column has it
 nullability and default once the statements have run, and the package version is then recorded in
 `public.database_schema_version`. See [declared columns](docs/architecture.md#declared-columns-and-the-applied-version).
 
+## Upgrading with `--plan`
+
+Before running a new version against a database that holds data, ask what it would do:
+
+```bash
+database-schema --plan
+```
+
+`--plan` connects to PostgreSQL with the same `POSTGRES_*` settings as a run, but inside a
+read-only transaction: the server itself refuses any write, so nothing can change even by mistake.
+It creates no database, role or extension, and starts no Neo4j connection or telemetry. It asks the
+catalog the same "already present" questions a run asks, then prints, in order, every statement the
+run would send, and a summary:
+
+```text
+   1. [!! DROP] idx_artists_hash
+        DROP INDEX IF EXISTS public.idx_artists_hash
+        (present, would be dropped)
+   2. [   add] graph.new_table table
+        CREATE TABLE IF NOT EXISTS graph.new_table (...)
+        (missing, would be created)
+summary: 2 statement(s) would be sent: 1 drop(s), 0 blocked, 1 other; 372 already present; ...
+exit status 3: the plan drops 1 object(s)
+```
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | The plan drops nothing. Either nothing would be sent (the database is up to date) or it only adds |
+| `3` | The plan drops something: a `DROP`, or a migration block that contains one and whose guard finds work to do. Read the `!! DROP` lines before you run the upgrade |
+| `1` | The plan could not be made (the database is unreachable, or does not exist yet: the first real run creates it) |
+
+A script can gate on it: `database-schema --plan; [ $? -ne 3 ] || exit 1`. A retired table that still
+holds rows is shown as `BLOCKED`: a run refuses to drop it unless `POSTGRES_ALLOW_RETIRED_DROP=true`,
+and the plan does not count it as a drop. `POSTGRES_PREPROVISIONED` is honoured, so the plan leaves out
+the extension statements a run would leave out too.
+
+What the plan does not tell you:
+
+- `CREATE OR REPLACE` functions and triggers, grants and similar re-declarations have no probe and are
+  re-sent on every run whether or not they changed anything. The summary counts them and does not list them.
+- Every probe reads the catalog as it is now, so a statement is judged as if the earlier ones had not
+  run. That is exact for a database that is up to date or one release behind, and a lower bound for a
+  database several releases behind. A migration block that fails because it reads a table an earlier
+  statement would create is listed as depending on it, and never counted as a drop.
+- A migration block that contains a `DROP` is counted as dropping whenever its guard would run it, even if
+  it would only drop on one branch. The plan errs toward exit status `3`.
+- It covers PostgreSQL only. The Neo4j schema is additive. The pgvector and `pg_stat_statements` steps that run after the schema statements are not part of the plan.
+
 ## Checks and tests
 
 | Command | What it does |

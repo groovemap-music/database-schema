@@ -368,3 +368,46 @@ def test_cli_runs_initializer_and_propagates_status() -> None:
     assert raised.value.code == 1
     run.assert_called_once()
     run.call_args.args[0].close()
+
+
+def test_cli_plan_runs_the_plan_and_not_the_initializer() -> None:
+    with (
+        patch.object(initializer, "plan_main", new=MagicMock(return_value="plan")) as plan_main,
+        patch.object(initializer, "main", new=MagicMock(return_value="apply")) as main,
+        patch.object(initializer.asyncio, "run", return_value=3) as run,
+        pytest.raises(SystemExit) as raised,
+    ):
+        initializer.cli(["--plan"])
+
+    assert raised.value.code == 3
+    plan_main.assert_called_once_with()
+    main.assert_not_called()
+    run.assert_called_once_with("plan")
+
+
+def test_cli_help_documents_plan_and_its_exit_status(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        initializer.cli(["--help"])
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "--plan" in out
+    assert "exit status 0" in out.lower()
+    assert "3: the plan drops something" in out
+
+
+@pytest.mark.asyncio
+async def test_plan_main_reports_a_connection_failure_with_status_one(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(initializer, "_plan_postgres", AsyncMock(side_effect=OSError("no route"))):
+        assert await initializer.plan_main() == 1
+
+    assert "cannot plan: no route" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("destructive", "expected"), [(None, 0), ("DROP", 3)])
+async def test_plan_main_exits_nonzero_only_when_it_drops(destructive: str | None, expected: int) -> None:
+    from groovemap_schema.plan import PlannedStatement, SchemaPlan
+
+    plan = SchemaPlan(statements=[PlannedStatement("x", "SELECT 1", destructive=destructive)])
+    with patch.object(initializer, "_plan_postgres", AsyncMock(return_value=plan)):
+        assert await initializer.plan_main() == expected
