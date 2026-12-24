@@ -117,7 +117,11 @@ machine-readable dependency authority. A deployment repository owns rollout and 
 
 PEP 621 metadata is the version authority. Commitizen uses annotated `v$version` tags.
 `just bump-preview` is non-mutating, while `just bump` changes local version/changelog files
-only. An approved `v*` tag publishes a provenance-attested, SBOM-enabled image to
+only. The version and changelog come from commit subjects alone (the `cz_subject_conventional_commits`
+rule in `tools/commitizen-rule`), so text quoted in a commit body, such as the upstream release
+notes in a Dependabot squash merge, cannot bump the version. Mark a breaking change with `!` in
+the subject; a `BREAKING CHANGE:` footer alone does not change the version. `just bump-preview`
+fails if the release it would cut has an empty changelog section. An approved `v*` tag publishes a provenance-attested, SBOM-enabled image to
 `ghcr.io/groovemap-music/database-schema`; branch and scheduled runs never publish.
 
 ## License and history

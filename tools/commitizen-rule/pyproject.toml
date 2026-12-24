@@ -1,0 +1,19 @@
+# A development-only Commitizen rule for this repository. It is installed through the dev dependency
+# group (see [tool.uv.sources] in the root pyproject.toml) and is never part of the published wheel.
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "groovemap-commitizen-rule"
+version = "0.1.0"
+description = "Conventional Commits for Commitizen, reading each commit's subject line only"
+requires-python = ">=3.14,<3.15"
+license = "MIT"
+dependencies = ["commitizen>=4.19.2"]
+
+[project.entry-points."commitizen.plugin"]
+cz_subject_conventional_commits = "groovemap_commitizen_rule:SubjectConventionalCommitsCz"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/groovemap_commitizen_rule"]
