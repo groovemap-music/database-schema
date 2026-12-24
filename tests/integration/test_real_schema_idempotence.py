@@ -643,7 +643,7 @@ async def assert_the_embedding_pipeline_role_matches_the_server() -> None:
     assert graph_write == [(False,)]
 
     # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally
-    # (see the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so this
+    # (see the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in `pg/similarity.py`), so this
     # grant, unlike the one on `artist_embeddings` below, holds with or without pgvector.
     for table in ("public.artist_similar_artists", "public.artist_embedding_releases"):
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
@@ -1084,7 +1084,7 @@ async def test_build_artist_embeddings_index_rebuild_true_actually_rebuilds() ->
 
 
 # ── Per-model_version partial HNSW indexes (ADR 0013 follow-on, gm-database-schema-19g5) ──
-# See docs/architecture.md, "Serving kNN through the monthly refresh: per-version partial
+# See docs/architecture/vectors.md, "Serving kNN through the monthly refresh: per-version partial
 # indexes". Needs pgvector, like every other HNSW scenario above.
 
 _VERSION_INDEX_FIXTURE_ROW_COUNT = 2000
@@ -1144,7 +1144,7 @@ async def _index_definition(index_name: str) -> str | None:
 async def _assert_planner_uses_partial_index_for_model_version(index_name: str, model_version: str, query_vector: str) -> None:
     """Assert the planner picks `index_name` for a `model_version`-filtered kNN query.
 
-    The shape `catalog-api`'s similar-artist retrieval runs (docs/architecture.md,
+    The shape `catalog-api`'s similar-artist retrieval runs (docs/architecture/vectors.md,
     "Querying it: iterative index scans for filtered queries") -- restricting to one
     `model_version` and ordering by distance. A partial index whose predicate matches the
     query's `WHERE` clause exactly does not have the filtered-recall problem an unfiltered
@@ -1330,7 +1330,7 @@ async def test_derived_refresh_job_keys_claim_locks_and_repeated_initialization(
 
 # ── Precomputed similar-artist lists and the embedding-release pointer (D serving mode) ──
 # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally (see
-# the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so -- unlike the
+# the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in `pg/similarity.py`), so -- unlike the
 # HNSW sections above -- these tests need no pgvector gate.
 
 _SIMILARITY_FIXTURE_SOURCE_DUMP_DATE = date(2026, 9, 1)

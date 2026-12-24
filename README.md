@@ -13,6 +13,19 @@ orchestration.
 - **Operators** run the image once per deployment. See the
   [runtime configuration](docs/runtime-configuration.md).
 
+## Where the PostgreSQL schema lives
+
+Each area of the PostgreSQL schema has its own module under
+[`src/groovemap_schema/pg/`](src/groovemap_schema/pg/__init__.py): `entities`, `users`, `identity`,
+`operations`, `insights`, `activity`, `musicbrainz`, the `graph_*` modules, `ledger`, `search`,
+`seen_lists`, and the vector modules. The package docstring says what each one holds. To add a
+column or an index, edit the module for its table's area. Other repositories import from
+[`groovemap_schema.postgres`](src/groovemap_schema/postgres.py), which re-exports every definition
+and applies them in the order its `_schema_statements()` gives. A new statement list joins that
+order there. `tests/test_postgres_statement_identity.py` pins the bytes and order of every
+statement the initializer sends, so a change that moves a digest is a schema change and has to
+say so.
+
 ## Quick start
 
 ```bash
@@ -50,7 +63,7 @@ POSTGRES_HOST=localhost NEO4J_HOST=localhost GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1
 only after PostgreSQL and Neo4j both succeed; deployment uses that exit status as its readiness
 dependency. On PostgreSQL, success also means every declared table column has its declared type,
 nullability and default once the statements have run, and the package version is then recorded in
-`public.database_schema_version`. See [declared columns](docs/architecture.md#declared-columns-and-the-applied-version).
+`public.database_schema_version`. See [declared columns](docs/architecture/initializer.md#declared-columns-and-the-applied-version).
 
 ## Upgrading with `--plan`
 
@@ -119,7 +132,7 @@ rules. It never connects to or mutates a live database. Schema application, vers
 The integration tier applies both production schema initializers twice, compares the schema
 catalogs after each pass, and proves sentinel data survives. The containers and their volumes
 are removed on exit. It must pass for a change to merge, and CI runs it through the shared
-reusable workflow. See the [integration tiers](docs/architecture.md#integration-tiers) for the
+reusable workflow. See the [integration tiers](docs/architecture/integration-tiers.md#integration-tiers) for the
 engine it pins and what it proves.
 
 ## What the initializer builds
@@ -150,7 +163,7 @@ them and writes rows into none. Every relation is applied on every supported Pos
 | `discogs-sql-loader` and `catalog-api` | 1: `graph.release_degree`, split |
 
 The contract names the owner of each relation individually. See the
-[graph schema](docs/architecture.md#graph-schema) and the
+[graph schema](docs/architecture/graph.md#graph-schema) and the
 [SQL/PGQ removal notes](docs/sql-pgq-removal.md).
 
 ## Compatibility and runtime boundary

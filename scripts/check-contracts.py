@@ -453,7 +453,7 @@ assert f"CREATE OR REPLACE FUNCTION {signature}\nRETURNS {returns}\n" in refresh
 
 # The graph schema is recorded as an additive object of contract v1. Every count
 # and every relation below is read back from the statement list rather than
-# restated, so a relation added, removed, or reshaped in postgres.py fails this
+# restated, so a relation added, removed, or reshaped in `groovemap_schema.pg` fails this
 # check instead of silently making the contract a stale description of the schema
 # consumers read.
 graph = contract["graph_schema"]

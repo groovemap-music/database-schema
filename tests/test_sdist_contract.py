@@ -66,6 +66,19 @@ def test_package_members_are_inside_the_include_list() -> None:
     assert check_sdist.outside_include_list(["srcx/evil.py", "contracts-old/x.json"]) == ["contracts-old/x.json", "srcx/evil.py"]
 
 
+def test_spikes_and_audits_stay_out_of_both_distributions() -> None:
+    """docs/spikes and docs/audits are tracked evidence, never package data (gm-database-schema-i0y7)."""
+    evidence = ["docs/spikes/gm-database-schema-9c8.1-graph-table-performance.md", "docs/audits/2026-11-14-unread-index-drops.md"]
+    assert check_sdist.outside_include_list(evidence) == sorted(evidence)
+    assert check_sdist.outside_wheel_package(evidence) == sorted(evidence)
+    wheel = [
+        "groovemap_schema/postgres.py",
+        "groovemap_schema/pg/graph.py",
+        "groovemap_database_schema-0.17.0.dist-info/METADATA",
+    ]
+    assert check_sdist.outside_wheel_package(wheel) == []
+
+
 def _sdist(path: Path, names: list[str]) -> Path:
     with tarfile.open(path, "w:gz") as tar:
         for name in names:
