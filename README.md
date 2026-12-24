@@ -37,7 +37,16 @@ database-schema --help
 database-schema --version
 ```
 
-Running `database-schema` without an informational option applies the schemas. It returns zero
+Running `database-schema` without an informational option applies the schemas. It acts only on
+a target you name: it refuses to start unless `POSTGRES_HOST` and `NEO4J_HOST` are set, and it
+refuses the built-in `groovemap` passwords unless you set `POSTGRES_PASSWORD` and `NEO4J_PASSWORD`
+(or `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1`, for a throwaway local development database only):
+
+```bash
+POSTGRES_HOST=localhost NEO4J_HOST=localhost GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1 database-schema
+```
+
+ It returns zero
 only after PostgreSQL and Neo4j both succeed; deployment uses that exit status as its readiness
 dependency. On PostgreSQL, success also means every declared table column has its declared type,
 nullability and default once the statements have run, and the package version is then recorded in
@@ -51,7 +60,7 @@ Before running a new version against a database that holds data, ask what it wou
 database-schema --plan
 ```
 
-`--plan` connects to PostgreSQL with the same `POSTGRES_*` settings as a run, but inside a
+`--plan` needs `POSTGRES_HOST` (and no password override, since it only reads). It connects to PostgreSQL with the same `POSTGRES_*` settings as a run, but inside a
 read-only transaction: the server itself refuses any write, so nothing can change even by mistake.
 It creates no database, role or extension, and starts no Neo4j connection or telemetry. It asks the
 catalog the same "already present" questions a run asks, then prints, in order, every statement the
