@@ -58,6 +58,12 @@ POSTGRES_DATABASE = os.environ.get("POSTGRES_DATABASE", "groovemap")
 # a shared server. The initializer then verifies and applies schema inside that database only.
 PREPROVISIONED_ENV = "POSTGRES_PREPROVISIONED"
 
+# Refusing to guess a target: a bare `database-schema` would otherwise act on whatever answers on
+# localhost with the built-in password. The host variables must be set; the built-in passwords are
+# accepted only when this variable says so (local development).
+ALLOW_DEFAULT_PASSWORDS_ENV = "GROOVEMAP_ALLOW_DEFAULT_PASSWORDS"
+BUILT_IN_PASSWORD = "groovemap"  # noqa: S105 -- the default being refused, not a credential in use
+
 SERVICE_NAME = "database-schema"
 BANNER = r"""
     _      _        _                             _
@@ -459,6 +465,30 @@ async def main() -> int:
         shutdown_telemetry()
 
 
+def _env_enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def target_problems(*, plan: bool) -> list[str]:
+    """Return what must still be set before the command may touch a database; empty when it may run.
+
+    A run needs POSTGRES_HOST and NEO4J_HOST, and refuses the built-in password for either store
+    unless GROOVEMAP_ALLOW_DEFAULT_PASSWORDS is enabled. --plan reads PostgreSQL only, so it needs
+    POSTGRES_HOST and no password setting.
+    """
+    problems: list[str] = []
+    hosts = ["POSTGRES_HOST"] if plan else ["POSTGRES_HOST", "NEO4J_HOST"]
+    problems.extend(f"{name} is not set: set it to the host to act on" for name in hosts if not os.environ.get(name, "").strip())
+    if not plan and not _env_enabled(ALLOW_DEFAULT_PASSWORDS_ENV):
+        for name, value in (("POSTGRES_PASSWORD", POSTGRES_PASSWORD), ("NEO4J_PASSWORD", NEO4J_PASSWORD)):
+            if value == BUILT_IN_PASSWORD:
+                problems.append(
+                    f"{name} is unset or is the built-in default password: set {name} (or {name}_FILE), "
+                    f"or set {ALLOW_DEFAULT_PASSWORDS_ENV}=1 to accept the default on a local development database"
+                )
+    return problems
+
+
 def cli(argv: list[str] | None = None) -> NoReturn:
     """Parse the stable command interface and run the one-shot initializer."""
     parser = argparse.ArgumentParser(
@@ -476,6 +506,11 @@ def cli(argv: list[str] | None = None) -> NoReturn:
         ),
     )
     args = parser.parse_args(argv)
+    problems = target_problems(plan=args.plan)
+    if problems:
+        for problem in problems:
+            print(f"{SERVICE_NAME}: refusing to start: {problem}", file=sys.stderr)  # noqa: T201 -- operator-facing refusal
+        raise SystemExit(2)
     raise SystemExit(asyncio.run(plan_main() if args.plan else main()))
 
 

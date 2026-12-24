@@ -361,8 +361,75 @@ def test_cli_version_is_local_and_does_not_initialize(capsys: pytest.CaptureFixt
     run.assert_not_called()
 
 
+EXPLICIT_VALUE = "operator-chosen"  # not the built-in default
+
+
+def _target_env(**overrides: str) -> dict[str, str]:
+    return {"POSTGRES_HOST": "db.example", "NEO4J_HOST": "graph.example", **overrides}
+
+
+def _run_cli(argv: list[str], env: dict[str, str], *, pg_secret: str = EXPLICIT_VALUE, graph_secret: str = EXPLICIT_VALUE) -> int:
+    """Run cli() with exactly `env` as the environment and return the exit code, closing any coroutine."""
+    with (
+        patch.dict(initializer.os.environ, env, clear=True),
+        patch.object(initializer, "POSTGRES_PASSWORD", pg_secret),
+        patch.object(initializer, "NEO4J_PASSWORD", graph_secret),
+        patch.object(initializer.asyncio, "run", side_effect=lambda coro: (coro.close(), 0)[1]),
+        pytest.raises(SystemExit) as raised,
+    ):
+        initializer.cli(argv)
+    return int(raised.value.code)
+
+
+def test_cli_without_a_host_refuses_and_names_it(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli([], {}) == 2
+    err = capsys.readouterr().err
+    assert "POSTGRES_HOST" in err
+    assert "NEO4J_HOST" in err
+
+
+def test_cli_without_a_neo4j_host_refuses() -> None:
+    assert _run_cli([], {"POSTGRES_HOST": "db.example"}) == 2
+
+
+def test_cli_default_password_refuses_without_the_override(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli([], _target_env(), pg_secret=initializer.BUILT_IN_PASSWORD) == 2
+    err = capsys.readouterr().err
+    assert "POSTGRES_PASSWORD" in err
+    assert "GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1" in err
+    assert _run_cli([], _target_env(), graph_secret=initializer.BUILT_IN_PASSWORD) == 2
+
+
+def test_cli_default_password_passes_with_the_override() -> None:
+    env = _target_env(GROOVEMAP_ALLOW_DEFAULT_PASSWORDS="1")
+    assert _run_cli([], env, pg_secret=initializer.BUILT_IN_PASSWORD, graph_secret=initializer.BUILT_IN_PASSWORD) == 0
+
+
+def test_cli_explicit_host_and_password_pass() -> None:
+    assert _run_cli([], _target_env()) == 0
+
+
+def test_cli_plan_needs_a_host_but_no_password_override(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli(["--plan"], {}) == 2
+    assert "POSTGRES_HOST" in capsys.readouterr().err
+    assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example"}, pg_secret=initializer.BUILT_IN_PASSWORD) == 0
+
+
+@pytest.mark.parametrize("flag", ["--help", "--version"])
+def test_cli_help_and_version_need_no_environment(flag: str) -> None:
+    with patch.dict(initializer.os.environ, {}, clear=True), pytest.raises(SystemExit) as raised:
+        initializer.cli([flag])
+    assert raised.value.code == 0
+
+
 def test_cli_runs_initializer_and_propagates_status() -> None:
-    with patch.object(initializer.asyncio, "run", return_value=1) as run, pytest.raises(SystemExit) as raised:
+    with (
+        patch.dict(initializer.os.environ, _target_env()),
+        patch.object(initializer, "POSTGRES_PASSWORD", "s3cret"),
+        patch.object(initializer, "NEO4J_PASSWORD", "s3cret"),
+        patch.object(initializer.asyncio, "run", return_value=1) as run,
+        pytest.raises(SystemExit) as raised,
+    ):
         initializer.cli([])
 
     assert raised.value.code == 1
@@ -375,6 +442,7 @@ def test_cli_plan_runs_the_plan_and_not_the_initializer() -> None:
         patch.object(initializer, "plan_main", new=MagicMock(return_value="plan")) as plan_main,
         patch.object(initializer, "main", new=MagicMock(return_value="apply")) as main,
         patch.object(initializer.asyncio, "run", return_value=3) as run,
+        patch.dict(initializer.os.environ, {"POSTGRES_HOST": "db.example"}),
         pytest.raises(SystemExit) as raised,
     ):
         initializer.cli(["--plan"])
