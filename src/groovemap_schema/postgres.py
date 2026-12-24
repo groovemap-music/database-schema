@@ -9,6 +9,7 @@ an object a decision has retired, always with DROP ... IF EXISTS.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -6527,9 +6528,62 @@ ${name}$
     ]
 
 
+def _trigger_marker(create: str) -> str:
+    """Return the marker stored as a trigger's comment: a digest of its normalised CREATE text.
+
+    A guard that counts triggers cannot see a changed definition. The marker can: it moves with
+    the definition (a function, a column list, a timing, a WHEN clause), not with whitespace.
+    """
+    return "gm-trigger:" + hashlib.sha256(" ".join(create.split()).encode()).hexdigest()[:16]
+
+
+def _guarded_triggers(relation: str, triggers: Iterable[tuple[str, str]], *, tag: str, lock_timeout: str | None = None) -> str:
+    """Return a DO block that makes RELATION's triggers the wanted ones, replacing only those that differ.
+
+    TRIGGERS is (name, `CREATE TRIGGER ...;`) in creation order. Each is stamped with
+    `COMMENT ON TRIGGER` carrying `_trigger_marker` of its definition, and the block compares
+    that marker, not how many triggers exist: a missing trigger, one from an older release, and
+    one with no marker (every database before this guard) are all replaced, each by DROP
+    TRIGGER IF EXISTS and CREATE in this block's one transaction; the rest are left alone. When
+    nothing differs the block returns before taking any lock, so a reapply costs no lock. It
+    reports the replaced names as a notice.
+    """
+    wanted = list(triggers)
+    values = ", ".join(f"({_sql_literal(name)}, {_sql_literal(_trigger_marker(create))})" for name, create in wanted)
+    timeout = f"    SET LOCAL lock_timeout = {_sql_literal(lock_timeout)};\n" if lock_timeout else ""
+    replacements = "\n".join(
+        f"""    IF {_sql_literal(name)} = ANY (stale) THEN
+        DROP TRIGGER IF EXISTS {name} ON {relation};
+        {create}
+        COMMENT ON TRIGGER {name} ON {relation} IS {_sql_literal(_trigger_marker(create))};
+    END IF;"""
+        for name, create in wanted
+    )
+    return f"""DO ${tag}$
+DECLARE
+    stale text[];
+BEGIN
+    SELECT pg_catalog.array_agg(wanted.name ORDER BY wanted.name) INTO stale
+    FROM (VALUES {values}) AS wanted(name, marker)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger AS existing
+        WHERE existing.tgrelid = {_sql_literal(relation)}::pg_catalog.regclass AND existing.tgname = wanted.name
+          AND NOT existing.tgisinternal AND pg_catalog.obj_description(existing.oid, 'pg_trigger') = wanted.marker
+    );
+    IF stale IS NULL THEN
+        RETURN;
+    END IF;
+{timeout}{replacements}
+    RAISE NOTICE '% capture triggers replaced: %', {_sql_literal(relation)}, stale;
+END
+${tag}$
+"""  # noqa: S608 -- composed of module constants only
+
+
 def _ledger_capture_triggers(table: str, function: str) -> tuple[str, str]:
     """Return the guarded statement creating TABLE's four capture triggers.
 
+    A trigger whose definition differs from the wanted one is replaced (`_guarded_triggers`).
     Guarded rather than `CREATE OR REPLACE TRIGGER` so this statement takes no lock on a
     reapply, and with a lock timeout so that a long transaction fails it, which a rerun
     repeats, instead of queueing every writer behind it.  The timeout is this statement's
@@ -6547,27 +6601,29 @@ def _ledger_capture_triggers(table: str, function: str) -> tuple[str, str]:
     )
     return (
         f"{table} identity ledger capture triggers",
-        f"""DO $capture$
-BEGIN
-    IF (SELECT count(*) FROM pg_catalog.pg_trigger
-        WHERE tgrelid = {_sql_literal(table)}::regclass AND tgname LIKE 'identity\\_ledger\\_capture\\_%') = {len(_LEDGER_CAPTURE_TRIGGERS)} THEN
-        RETURN;
-    END IF;
-    SET LOCAL lock_timeout = '30s';
-    DROP TRIGGER IF EXISTS identity_ledger_capture_insert ON {table};
-    DROP TRIGGER IF EXISTS identity_ledger_capture_update ON {table};
-    DROP TRIGGER IF EXISTS identity_ledger_capture_delete ON {table};
-    DROP TRIGGER IF EXISTS identity_ledger_capture_truncate ON {table};
-    CREATE TRIGGER identity_ledger_capture_insert AFTER INSERT ON {table}
-        REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{function}();
-    {update}
-    CREATE TRIGGER identity_ledger_capture_delete AFTER DELETE ON {table}
-        REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{function}();
-    CREATE TRIGGER identity_ledger_capture_truncate AFTER TRUNCATE ON {table}
-        FOR EACH STATEMENT EXECUTE FUNCTION public.identity_ledger_capture_rebuild();
-END
-$capture$
-""",  # noqa: S608 -- composed of module constants only
+        _guarded_triggers(
+            table,
+            [
+                (
+                    "identity_ledger_capture_insert",
+                    f"CREATE TRIGGER identity_ledger_capture_insert AFTER INSERT ON {table} "
+                    f"REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{function}();",
+                ),
+                ("identity_ledger_capture_update", update),
+                (
+                    "identity_ledger_capture_delete",
+                    f"CREATE TRIGGER identity_ledger_capture_delete AFTER DELETE ON {table} "
+                    f"REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{function}();",
+                ),
+                (
+                    "identity_ledger_capture_truncate",
+                    f"CREATE TRIGGER identity_ledger_capture_truncate AFTER TRUNCATE ON {table} "
+                    "FOR EACH STATEMENT EXECUTE FUNCTION public.identity_ledger_capture_rebuild();",
+                ),
+            ],
+            tag="capture",
+            lock_timeout="30s",
+        ),
     )
 
 
@@ -7830,42 +7886,53 @@ def _search_triggers(table: _SearchSideTable) -> tuple[str, str]:
     """Return the guarded statement creating the capture triggers on the entity table.
 
     Guarded, as the identity ledger's are, so a reapply takes no lock on the entity table. The
-    first apply, and the first after a partial trigger is declared, drops and recreates them all
-    under SHARE ROW EXCLUSIVE on it, for the milliseconds the CREATEs take:
+    first apply, and the first after a trigger's definition changes, drops and recreates just
+    the triggers that differ (`_guarded_triggers`) under SHARE ROW EXCLUSIVE on it, for the
+    milliseconds the CREATEs take:
     readers are not blocked, writers wait. It runs under the initializer's lock timeout and
     retries rather than queueing every writer behind a long transaction.
     """
     side, source = table.name, table.source
-    names = ", ".join(_sql_literal(f"{side}_capture_{operation}") for operation in table.triggers)
-    drops = "\n".join(f"    DROP TRIGGER IF EXISTS {side}_capture_{operation} ON public.{source};" for operation in table.triggers)
+    relation = f"public.{source}"
     # Named update_<column>, so it sorts, and fires, after the update trigger: when one statement
     # sets both, the update trigger has already written these columns and this one writes nothing.
-    partials = "".join(
-        f"""
-    CREATE TRIGGER {side}_capture_update_{column} AFTER UPDATE OF {column} ON public.{source}
-        FOR EACH ROW WHEN (OLD.{column} IS DISTINCT FROM NEW.{column}) EXECUTE FUNCTION public.{side}_capture_{column}_updated();"""
+    partials = [
+        (
+            f"{side}_capture_update_{column}",
+            f"CREATE TRIGGER {side}_capture_update_{column} AFTER UPDATE OF {column} ON {relation} "
+            f"FOR EACH ROW WHEN (OLD.{column} IS DISTINCT FROM NEW.{column}) EXECUTE FUNCTION public.{side}_capture_{column}_updated();",
+        )
         for column, _carried in table.partial
-    )
+    ]
     return (
         f"{source} {side} capture triggers",
-        f"""DO ${side}_triggers$
-BEGIN
-    IF (SELECT count(*) FROM pg_catalog.pg_trigger
-        WHERE tgrelid = 'public.{source}'::regclass AND tgname IN ({names})) = {len(table.triggers)} THEN
-        RETURN;
-    END IF;
-{drops}
-    CREATE TRIGGER {side}_capture_insert AFTER INSERT ON public.{source}
-        REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_inserted();
-    CREATE TRIGGER {side}_capture_update AFTER UPDATE OF {table.watched} ON public.{source}
-        FOR EACH ROW EXECUTE FUNCTION public.{side}_capture_updated();
-    CREATE TRIGGER {side}_capture_delete AFTER DELETE ON public.{source}
-        REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_deleted();
-    CREATE TRIGGER {side}_capture_truncate AFTER TRUNCATE ON public.{source}
-        FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_truncated();{partials}
-END
-${side}_triggers$
-""",  # noqa: S608 -- composed of module constants only
+        _guarded_triggers(
+            relation,
+            [
+                (
+                    f"{side}_capture_insert",
+                    f"CREATE TRIGGER {side}_capture_insert AFTER INSERT ON {relation} "
+                    f"REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_inserted();",
+                ),
+                (
+                    f"{side}_capture_update",
+                    f"CREATE TRIGGER {side}_capture_update AFTER UPDATE OF {table.watched} ON {relation} "
+                    f"FOR EACH ROW EXECUTE FUNCTION public.{side}_capture_updated();",
+                ),
+                (
+                    f"{side}_capture_delete",
+                    f"CREATE TRIGGER {side}_capture_delete AFTER DELETE ON {relation} "
+                    f"REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_deleted();",
+                ),
+                (
+                    f"{side}_capture_truncate",
+                    f"CREATE TRIGGER {side}_capture_truncate AFTER TRUNCATE ON {relation} "
+                    f"FOR EACH STATEMENT EXECUTE FUNCTION public.{side}_capture_truncated();",
+                ),
+                *partials,
+            ],
+            tag=f"{side}_triggers",
+        ),
     )
 
 
