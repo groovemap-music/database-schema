@@ -8443,7 +8443,7 @@ async def _record_applied_version(cursor: Any, version: str, newest: str) -> int
     return 0
 
 
-async def _verify_and_record(cursor: Any, failure_count: int) -> int:
+async def _verify_and_record(cursor: Any, failure_count: int, counts: SchemaRunCounts | None = None) -> int:
     """After the statements: compare the declared columns with the catalog, then record the version.
 
     Returns the failures this step adds. The version is recorded only when nothing failed, so the
@@ -8461,8 +8461,18 @@ async def _verify_and_record(cursor: Any, failure_count: int) -> int:
             version,
         )
     added = await verify_declared_columns(cursor, rolled_back_from=rolled_back_from)
+    if counts is not None:
+        # The drift check is one step: it either matches (a ✅ line) or fails once per difference.
+        if added:
+            counts.failed += added
+        else:
+            counts.succeeded += 1
     if failure_count + added == 0:
-        added += await _record_applied_version(cursor, version, rolled_back_from or version)
+        recorded_failed = await _record_applied_version(cursor, version, rolled_back_from or version)
+        added += recorded_failed
+        if counts is not None:
+            counts.failed += recorded_failed
+            counts.succeeded += 1 - recorded_failed
     return added
 
 
@@ -8488,8 +8498,38 @@ def _schema_statements() -> Iterator[tuple[str, str]]:
     yield _REVOKE_DEFINER_EXECUTE_STATEMENT
 
 
-async def _execute_schema_statements(cursor: Any, statements: Iterable[tuple[str, Any]]) -> tuple[int, int]:
-    """Execute every statement, returning success and failure counts."""
+@dataclass
+class SchemaRunCounts:
+    """The one tally of a schema run: every step it reports lands in exactly one of three buckets.
+
+    `succeeded` steps logged a `✅ Schema:` line, `failed` steps were attempted and did not work
+    (or were refused), and `not_attempted` steps were never sent because the run stopped first (the
+    schema-init lock could not be taken, or a statement could not get its lock). `total` is the sum,
+    so `succeeded + failed + not_attempted == total` always holds. The vector, role, grant and
+    extension steps are counted here too, because they log the same lines as the main statements.
+    """
+
+    succeeded: int = 0
+    failed: int = 0
+    not_attempted: int = 0
+
+    @property
+    def total(self) -> int:
+        """Every step the run reports."""
+        return self.succeeded + self.failed + self.not_attempted
+
+    @property
+    def unfinished(self) -> int:
+        """Steps that did not complete (failed or never attempted); nonzero means the run exits nonzero."""
+        return self.failed + self.not_attempted
+
+    def summary(self) -> str:
+        """The one summary line's counts."""
+        return f"{self.succeeded} succeeded, {self.failed} failed, {self.not_attempted} not attempted (total: {self.total})"
+
+
+async def _execute_schema_statements(cursor: Any, statements: Iterable[tuple[str, Any]], counts: SchemaRunCounts | None = None) -> tuple[int, int]:
+    """Execute every statement, returning success and failure counts (also added to `counts` when given)."""
     success_count = 0
     failure_count = 0
     for name, statement in statements:
@@ -8500,6 +8540,9 @@ async def _execute_schema_statements(cursor: Any, statements: Iterable[tuple[str
         except Exception as error:
             logger.error("❌ Failed to create schema object '%s': %s", name, error)
             failure_count += 1
+    if counts is not None:
+        counts.succeeded += success_count
+        counts.failed += failure_count
     return success_count, failure_count
 
 
@@ -8591,21 +8634,27 @@ async def _execute_schema_statements_bounded(
     lock_timeout_ms: int,
     attempts: int,
     retry_pause_s: float,
+    counts: SchemaRunCounts | None = None,
 ) -> tuple[int, int]:
     """Execute the statements under a lock timeout, skipping no-ops and stopping when blocked.
 
     Returns success and failure counts. A statement that times out waiting for a lock is retried up
-    to `attempts` times; if it still cannot run, the init stops (every statement not yet applied
-    counts as a failure) because the rest would wait on the same transaction. Any other error is
-    logged and counted, and the init carries on, exactly as `_execute_schema_statements` does.
+    to `attempts` times; if it still cannot run, the init stops because the rest would wait on the
+    same transaction. The returned failure count includes the statements never attempted (callers
+    that only need "did it all apply" read it that way); `counts`, when given, records them apart as
+    `not_attempted`, and the statement that hit the lock as failed. Any other error is logged and
+    counted, and the init carries on, exactly as `_execute_schema_statements` does.
     """
     pending = list(statements)
     success_count = 0
     failure_count = 0
+    if counts is None:
+        counts = SchemaRunCounts()
     for position, (name, statement) in enumerate(pending):
         if await _is_noop_statement(cursor, statement):
             logger.info("✅ Schema: %s (already present, not re-sent)", name)
             success_count += 1
+            counts.succeeded += 1
             continue
         for attempt in range(1, attempts + 1):
             try:
@@ -8614,6 +8663,7 @@ async def _execute_schema_statements_bounded(
                 if getattr(error, "sqlstate", None) != _LOCK_NOT_AVAILABLE_SQLSTATE:
                     logger.error("❌ Failed to create schema object '%s': %s", name, error)
                     failure_count += 1
+                    counts.failed += 1
                     break
                 if attempt < attempts:
                     logger.warning(
@@ -8628,17 +8678,20 @@ async def _execute_schema_statements_bounded(
                 skipped = len(pending) - position - 1
                 logger.error(
                     "❌ Schema init stopped at '%s': it waited %d x %d ms for a lock held by another transaction "
-                    "(typically the rarity job); %d later statement(s) were not applied. Re-run the init when "
+                    "(typically the rarity job); %d later statement(s) were not attempted. Re-run the init when "
                     "that transaction has ended; see docs/architecture.md, 'Schema init and a running rarity job'.",
                     name,
                     attempts,
                     lock_timeout_ms,
                     skipped,
                 )
+                counts.failed += 1
+                counts.not_attempted += skipped
                 return success_count, failure_count + 1 + skipped
             else:
                 logger.info("✅ Schema: %s", name)
                 success_count += 1
+                counts.succeeded += 1
                 break
     return success_count, failure_count
 
@@ -9620,7 +9673,7 @@ def _vector_schema_skip_reasons(
     }
 
 
-async def _apply_vector_schema(cursor: Any) -> int:
+async def _apply_vector_schema(cursor: Any, counts: SchemaRunCounts | None = None) -> int:
     """Create the vector extension, the artist embedding table, and the
     embedding pipeline role, skipping each with a logged reason when its
     guard is closed.
@@ -9640,19 +9693,19 @@ async def _apply_vector_schema(cursor: Any) -> int:
     failures = 0
 
     if reasons["extension"] is None:
-        _success, extension_failures = await _execute_schema_statements(cursor, _VECTOR_SCHEMA_STATEMENTS)
+        _success, extension_failures = await _execute_schema_statements(cursor, _VECTOR_SCHEMA_STATEMENTS, counts)
         failures += extension_failures
     else:
         logger.info("⏭️  Skipped %s and public.artist_embeddings: %s", VECTOR_EXTENSION, reasons["extension"])
 
     if reasons["role"] is None:
-        _success, role_failures = await _execute_schema_statements(cursor, _PIPELINE_ROLE_STATEMENTS)
+        _success, role_failures = await _execute_schema_statements(cursor, _PIPELINE_ROLE_STATEMENTS, counts)
         failures += role_failures
     else:
         logger.info("⏭️  Skipped %s role: %s", EMBEDDING_PIPELINE_ROLE, reasons["role"])
 
     if reasons["embedding_grant"] is None:
-        _success, grant_failures = await _execute_schema_statements(cursor, [_EMBEDDINGS_TABLE_GRANT])
+        _success, grant_failures = await _execute_schema_statements(cursor, [_EMBEDDINGS_TABLE_GRANT], counts)
         failures += grant_failures
     else:
         logger.info(
@@ -9667,7 +9720,7 @@ async def _apply_vector_schema(cursor: Any) -> int:
     # above needs.
     if reasons["role"] is None:
         _success, similarity_grant_failures = await _execute_schema_statements(
-            cursor, [_ARTIST_SIMILARITY_TABLES_GRANT, _ARTIST_SIMILARITY_SEQUENCE_GRANT]
+            cursor, [_ARTIST_SIMILARITY_TABLES_GRANT, _ARTIST_SIMILARITY_SEQUENCE_GRANT], counts
         )
         failures += similarity_grant_failures
     else:
@@ -9706,7 +9759,7 @@ async def _pg_stat_statements_preloaded(cursor: Any) -> bool:
     return PG_STAT_STATEMENTS_EXTENSION in libraries
 
 
-async def _apply_pg_stat_statements(cursor: Any) -> int:
+async def _apply_pg_stat_statements(cursor: Any, counts: SchemaRunCounts | None = None) -> int:
     """Create pg_stat_statements in this database when the server can, skipping with a logged reason otherwise.
 
     Three states, checked in cost order: already installed (nothing to do, so a rerun is a no-op),
@@ -9717,6 +9770,8 @@ async def _apply_pg_stat_statements(cursor: Any) -> int:
     """
     if await _extension_installed(cursor, PG_STAT_STATEMENTS_EXTENSION):
         logger.info("✅ Schema: %s already installed", PG_STAT_STATEMENTS_EXTENSION)
+        if counts is not None:
+            counts.succeeded += 1
         return 0
     if not await _pg_stat_statements_preloaded(cursor):
         logger.info(
@@ -9732,7 +9787,7 @@ async def _apply_pg_stat_statements(cursor: Any) -> int:
             PG_STAT_STATEMENTS_EXTENSION,
         )
         return 0
-    _success, failures = await _execute_schema_statements(cursor, [_PG_STAT_STATEMENTS_STATEMENT])
+    _success, failures = await _execute_schema_statements(cursor, [_PG_STAT_STATEMENTS_STATEMENT], counts)
     return failures
 
 
@@ -9752,7 +9807,7 @@ _ROLE_EXISTS_QUERY = "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)"
 _PREPROVISIONED_EXTENSION_STATEMENT_NAMES = frozenset({_PG_TRGM_STATEMENT[0], _VECTOR_EXTENSION_STATEMENT[0]})
 
 
-async def _apply_preprovisioned_vector_schema(cursor: Any) -> int:
+async def _apply_preprovisioned_vector_schema(cursor: Any, counts: SchemaRunCounts | None = None) -> int:
     """Apply the vector-gated objects and pipeline grants without creating any cluster object.
 
     Pre-provisioned mode never issues `CREATE EXTENSION` or `CREATE ROLE`: the operator owns
@@ -9764,7 +9819,7 @@ async def _apply_preprovisioned_vector_schema(cursor: Any) -> int:
     failures = 0
     if await _vector_extension_installed(cursor):
         statements = [item for item in _VECTOR_SCHEMA_STATEMENTS if item[0] not in _PREPROVISIONED_EXTENSION_STATEMENT_NAMES]
-        _success, extension_failures = await _execute_schema_statements(cursor, statements)
+        _success, extension_failures = await _execute_schema_statements(cursor, statements, counts)
         failures += extension_failures
         vector_present = True
     else:
@@ -9787,7 +9842,7 @@ async def _apply_preprovisioned_vector_schema(cursor: Any) -> int:
     if vector_present:
         grants.append(_EMBEDDINGS_TABLE_GRANT)
     grants.extend([_ARTIST_SIMILARITY_TABLES_GRANT, _ARTIST_SIMILARITY_SEQUENCE_GRANT])
-    _success, grant_failures = await _execute_schema_statements(cursor, grants)
+    _success, grant_failures = await _execute_schema_statements(cursor, grants, counts)
     return failures + grant_failures
 
 
@@ -9918,7 +9973,10 @@ async def create_postgres_schema(
     lock_attempts: int = SCHEMA_INIT_LOCK_ATTEMPTS,
     apply_lock_wait_ms: int = SCHEMA_INIT_APPLY_LOCK_WAIT_MS,
 ) -> int:
-    """Create all PostgreSQL tables and indexes.
+    """Create all PostgreSQL tables and indexes; return the number of steps that did not complete.
+
+    The count is `SchemaRunCounts.unfinished` (failed plus never attempted); see `apply_postgres_schema`
+    for the full tally.
 
     With `preprovisioned=True` the operator owns the cluster-level objects: no
     `CREATE EXTENSION` or `CREATE ROLE` is issued (see `_apply_preprovisioned_vector_schema`).
@@ -9946,14 +10004,43 @@ async def create_postgres_schema(
         apply_lock_wait_ms: How long to wait for another initializer that holds the schema-init lock.
 
     Returns:
-        Number of failed schema statements plus declared columns the catalog does not match (0 means
+        Number of failed schema statements plus declared columns the catalog does not match, plus the
+        statements never attempted because the run stopped (0 means
         every statement succeeded and every declared column has its declared type, nullability and
-        default; see `groovemap_schema.declared_columns`). Every statement counts as failed when the
-        schema-init lock could not be taken. Apart from waiting up to `apply_lock_wait_ms`
+        default; see `groovemap_schema.declared_columns`). Every statement counts as not attempted when
+        the schema-init lock could not be taken, and the later statements do when one could not get its lock. Apart from waiting up to `apply_lock_wait_ms`
         for another initializer, the init never waits on another transaction for longer than
         `lock_timeout_ms * lock_attempts` plus the pauses.
     """
+    return (
+        await apply_postgres_schema(
+            pool,
+            preprovisioned=preprovisioned,
+            allow_retired_drop=allow_retired_drop,
+            lock_timeout_ms=lock_timeout_ms,
+            lock_attempts=lock_attempts,
+            apply_lock_wait_ms=apply_lock_wait_ms,
+        )
+    ).unfinished
+
+
+async def apply_postgres_schema(
+    pool: Any,
+    *,
+    preprovisioned: bool = False,
+    allow_retired_drop: bool = False,
+    lock_timeout_ms: int = SCHEMA_INIT_LOCK_TIMEOUT_MS,
+    lock_attempts: int = SCHEMA_INIT_LOCK_ATTEMPTS,
+    apply_lock_wait_ms: int = SCHEMA_INIT_APPLY_LOCK_WAIT_MS,
+) -> SchemaRunCounts:
+    """Apply the schema as `create_postgres_schema` does and return the run's one tally.
+
+    Every step the run reports (each statement, the vector, role, grant and extension steps, the
+    refused drops, the drift check and the version record) is counted once, so
+    `succeeded + failed + not_attempted == total` and `total` equals the `✅ Schema:` plus `❌` lines.
+    """
     logger.info("🔧 Creating PostgreSQL schema (tables and indexes)...")
+    counts = SchemaRunCounts()
 
     async with pool.connection() as conn:
         await conn.set_autocommit(True)
@@ -9967,23 +10054,23 @@ async def create_postgres_schema(
             # on this database; see SCHEMA_INIT_APPLY_LOCK_KEY.
             if not await _acquire_apply_lock(cursor, wait_ms=apply_lock_wait_ms):
                 await _reset_lock_timeout(cursor)
-                success_count, failure_count = 0, len(statements)
+                counts.not_attempted += len(statements)
             else:
                 try:
-                    success_count, failure_count = await _apply_schema_under_lock(
+                    await _apply_schema_under_lock(
                         cursor,
                         statements,
                         preprovisioned=preprovisioned,
                         allow_retired_drop=allow_retired_drop,
                         lock_timeout_ms=lock_timeout_ms,
                         lock_attempts=lock_attempts,
+                        counts=counts,
                     )
                 finally:
                     await _release_apply_lock(cursor)
 
-    total = len(statements)
-    logger.info(f"✅ PostgreSQL schema creation complete: {success_count} succeeded, {failure_count} failed (total: {total})")
-    return failure_count
+    logger.info(f"✅ PostgreSQL schema creation complete: {counts.summary()}")
+    return counts
 
 
 async def _reset_lock_timeout(cursor: Any) -> None:
@@ -10002,30 +10089,38 @@ async def _apply_schema_under_lock(
     allow_retired_drop: bool,
     lock_timeout_ms: int,
     lock_attempts: int,
-) -> tuple[int, int]:
-    """Apply the schema while holding the schema-init lock; return success and failure counts."""
+    counts: SchemaRunCounts,
+) -> int:
+    """Apply the schema while holding the schema-init lock, recording every step in `counts`.
+
+    Returns the number of failed steps, as `create_postgres_schema` always has: statements that were
+    never attempted because the run stopped are in `counts.not_attempted`, not in this number.
+    """
     statements, refused_drops = await _guard_retired_table_drops(cursor, statements, allow_retired_drop=allow_retired_drop)
     try:
         await cursor.execute("SELECT set_config('lock_timeout', %s, false)", (f"{int(lock_timeout_ms)}ms",))
     except Exception as error:
         logger.warning("Schema: could not set lock_timeout (%s); statements may wait for locks", error)
     try:
-        success_count, failure_count = await _execute_schema_statements_bounded(
+        # A refused drop was taken out of `statements`; it is a failed step of this run all the same.
+        counts.failed += refused_drops
+        _success, bounded_failures = await _execute_schema_statements_bounded(
             cursor,
             statements,
             lock_timeout_ms=lock_timeout_ms,
             attempts=lock_attempts,
             retry_pause_s=SCHEMA_INIT_LOCK_RETRY_PAUSE_S,
+            counts=counts,
         )
+        failure_count = refused_drops + bounded_failures - counts.not_attempted
         if preprovisioned:
-            failure_count += await _apply_preprovisioned_vector_schema(cursor)
+            failure_count += await _apply_preprovisioned_vector_schema(cursor, counts)
         else:
-            failure_count += await _apply_vector_schema(cursor)
-            failure_count += await _apply_pg_stat_statements(cursor)
-        failure_count += refused_drops
+            failure_count += await _apply_vector_schema(cursor, counts)
+            failure_count += await _apply_pg_stat_statements(cursor, counts)
         # Exit 0 is deployment's readiness signal, so it has to mean the database matches this schema,
         # not only that no statement raised: an idempotent rerun leaves a hand-altered column as it is.
-        failure_count += await _verify_and_record(cursor, failure_count)
+        failure_count += await _verify_and_record(cursor, failure_count + counts.not_attempted, counts)
     finally:
         await _reset_lock_timeout(cursor)
-    return success_count, failure_count
+    return failure_count
