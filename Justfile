@@ -88,7 +88,14 @@ hygiene *args:
     #!/usr/bin/env bash
     set -euo pipefail
     set -- {{args}}
-    pin="$(cat .github/workflows/*.yml | sed -nE 's#^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*groovemap-music/automation/\.github/workflows/reusable-ci\.yml@([^[:space:]]+).*#\2#p' | sort -u)"
+    # The verifier parses the workflows fail-closed. On --fetch it also proves, against the automation
+    # repository's own tag refs, that every pin is the commit its `# vX.Y.Z` comment names, before
+    # anything is fetched. The SHA it prints is that verified pin; nothing else is ever fetched.
+    verify=()
+    if [[ "${1:-}" == --fetch ]]; then
+      verify=(--verify)
+    fi
+    pin="$(python3 -I -B scripts/verify-automation-pin.py ${verify[@]+"${verify[@]}"} --print-sha reusable-ci.yml)"
     if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
       echo "ERROR .github/workflows/*.yml must pin reusable-ci.yml to exactly one full commit SHA" >&2
       exit 2
@@ -102,6 +109,10 @@ hygiene *args:
         trap 'rm -rf "$work"' EXIT
         git init --quiet --bare "$work/source"
         git --git-dir="$work/source" fetch --quiet --depth=1 --no-tags https://github.com/groovemap-music/automation.git "$pin"
+        if [[ "$(git --git-dir="$work/source" rev-parse --verify FETCH_HEAD)" != "$pin" ]]; then
+          echo "ERROR fetched commit is not the verified pin $pin" >&2
+          exit 2
+        fi
         git --git-dir="$work/source" show "$pin:scripts/publication-hygiene.py" > "$work/script.py"
         mv "$work/script.py" "$script"
       fi
