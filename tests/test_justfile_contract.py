@@ -40,6 +40,7 @@ REPOSITORY_EXTENSIONS = {
     "prepare-image",
     "prepare-runtime-wheel",
     "repository-check",
+    "sdist-check",
     "test-integration",
     "test-integration-neo4j",
 }
