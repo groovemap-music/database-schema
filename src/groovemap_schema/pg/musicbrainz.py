@@ -483,7 +483,7 @@ _MUSICBRAINZ_INDEXES: list[tuple[str, str]] = [
 # relationships_natural_key led with source_mbid; that constraint is gone too, so no index leads with
 # source_mbid. A source_mbid lookup is answered by idx_mb_rels_endpoint_source (source_entity_type,
 # target_entity_type, source_mbid) through PostgreSQL 18's B-tree skip scan, and no reader makes one
-# without the endpoint types (see docs/architecture.md, "MusicBrainz relationships: the hash key").
+# without the endpoint types (see docs/architecture/musicbrainz.md, "MusicBrainz relationships: the hash key").
 # Dropped where it exists, never recreated.
 _MUSICBRAINZ_RETIRED_INDEXES: list[tuple[str, str]] = [
     (

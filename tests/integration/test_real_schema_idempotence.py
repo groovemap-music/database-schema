@@ -1084,7 +1084,7 @@ async def test_build_artist_embeddings_index_rebuild_true_actually_rebuilds() ->
 
 
 # ── Per-model_version partial HNSW indexes (ADR 0013 follow-on, gm-database-schema-19g5) ──
-# See docs/architecture.md, "Serving kNN through the monthly refresh: per-version partial
+# See docs/architecture/vectors.md, "Serving kNN through the monthly refresh: per-version partial
 # indexes". Needs pgvector, like every other HNSW scenario above.
 
 _VERSION_INDEX_FIXTURE_ROW_COUNT = 2000
@@ -1144,7 +1144,7 @@ async def _index_definition(index_name: str) -> str | None:
 async def _assert_planner_uses_partial_index_for_model_version(index_name: str, model_version: str, query_vector: str) -> None:
     """Assert the planner picks `index_name` for a `model_version`-filtered kNN query.
 
-    The shape `catalog-api`'s similar-artist retrieval runs (docs/architecture.md,
+    The shape `catalog-api`'s similar-artist retrieval runs (docs/architecture/vectors.md,
     "Querying it: iterative index scans for filtered queries") -- restricting to one
     `model_version` and ordering by distance. A partial index whose predicate matches the
     query's `WHERE` clause exactly does not have the filtered-recall problem an unfiltered

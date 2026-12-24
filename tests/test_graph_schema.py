@@ -729,7 +729,7 @@ class TestFreeTextKeys:
 
     # Discogs states these as free text: the credit name and role, and a company's
     # `name:` fallback identity. Every other text key is a numeric id or a closed
-    # vocabulary, which is what docs/architecture.md records for each.
+    # vocabulary, which is what docs/architecture/graph.md records for each.
     FREE_TEXT_COLUMNS: ClassVar[dict[str, tuple[str, ...]]] = {
         "person": ("name",),
         "company": ("company_id",),

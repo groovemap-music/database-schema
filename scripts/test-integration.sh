@@ -9,7 +9,7 @@ neo4j_container="${NEO4J_INTEGRATION_CONTAINER:-groovemap-schema-neo4j-${suffix}
 postgres_image="${POSTGRES_INTEGRATION_IMAGE:-database-schema-postgres19-pgvector:local}"
 neo4j_image="${NEO4J_INTEGRATION_IMAGE:-neo4j:2026-community@sha256:dbc377fb9cd8fe8dabc19d3041b197d5ca0ef8bae514cea175b8df265e5b7a76}"
 password="${SCHEMA_INTEGRATION_PASSWORD:-integration-test-password}"
-# The suite builds a small synthetic HNSW index (see docs/architecture.md, "Building the
+# The suite builds a small synthetic HNSW index (see docs/architecture/vectors.md, "Building the
 # artist HNSW index"), and a parallel index build needs /dev/shm at least as large as
 # maintenance_work_mem, so this raises Docker's 64 MB default: modestly, to fit the test's
 # own maintenance_work_mem, not the ~2 GB ADR 0013 documents for production.

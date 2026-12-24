@@ -18,7 +18,7 @@ from __future__ import annotations
 # mapping table is the contract and this schema follows it.
 #
 # Every edge view exposes a stable key column set, catalogued in
-# docs/architecture.md, plus the source and target key columns that join to the
+# docs/architecture/graph.md, plus the source and target key columns that join to the
 # corresponding vertex views. Discogs ids live inside JSONB documents as numbers
 # while the catalog tables key on `data_id VARCHAR`, so every id is read with
 # `->>` and compared as text. Base tables are schema-qualified so a view's

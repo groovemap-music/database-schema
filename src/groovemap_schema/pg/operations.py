@@ -122,7 +122,7 @@ _OPERATIONS_TABLES: list[tuple[str, str]] = [
     # instead of losing already-collected signals.
     #
     # Declared here rather than by a runtime CREATE TABLE in a loader because
-    # this repository is the sole DDL issuer (see docs/architecture.md and
+    # this repository is the sole DDL issuer (see docs/architecture/loader-coordination.md and
     # contracts/persistence/v1/compatibility.json). discogs-sql-loader probes
     # `information_schema` at startup for `public.loader_extraction_latch` in
     # its `tableinator/extraction_latch.py`, requires the `loader` column
@@ -134,7 +134,7 @@ _OPERATIONS_TABLES: list[tuple[str, str]] = [
     # index is declined by design.
     # The relation is named for the loader family, not for one loader, so
     # musicbrainz-sql-loader can write `loader = 'musicbrainz'` rows into the
-    # same relation when it adopts the pattern; see docs/architecture.md.
+    # same relation when it adopts the pattern; see docs/architecture/loader-coordination.md.
     (
         "loader_extraction_latch table",
         """

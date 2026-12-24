@@ -3,7 +3,7 @@
 The `database-schema` image is a one-shot initializer. It exits successfully only after
 the PostgreSQL database exists, both the PostgreSQL and Neo4j schemas have been
 applied, and every declared PostgreSQL table column matches the catalog (see
-[declared columns](architecture.md#declared-columns-and-the-applied-version)). The deployment stack waits for that successful exit before starting dependent
+[declared columns](architecture/initializer.md#declared-columns-and-the-applied-version)). The deployment stack waits for that successful exit before starting dependent
 services.
 
 | Variable | Default | Purpose |
@@ -100,7 +100,7 @@ instead of step 2's `OWNER`.
 
 PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18. The required
 integration tier runs PostgreSQL 19.0 with pgvector 0.8.7; no tier runs PostgreSQL 18 (see
-[integration tiers](architecture.md#integration-tiers)).
+[integration tiers](architecture/integration-tiers.md#integration-tiers)).
 
 ### Connection budget
 
@@ -139,7 +139,7 @@ relation it touches and supersede whatever it wrote the first time either one ru
 fill and a loader disagree, the loader is right. Nothing in this image calls it, and no
 environment variable enables it — it exists only for an operator to invoke by hand before the
 loaders have run, so a `catalog-api` read rewrite is not blocked on the dual-write. See
-[the bootstrap fill](architecture.md#the-bootstrap-fill) for the fill order, the emptying and
+[the bootstrap fill](architecture/graph-bootstrap.md#the-bootstrap-fill) for the fill order, the emptying and
 refilling behavior, and its one known divergence from the loaders.
 
 ## Image and operational behavior

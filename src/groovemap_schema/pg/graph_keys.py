@@ -20,7 +20,7 @@ from groovemap_schema.pg.retired_indexes import _UNREAD_INDEX_DROPS, _drop_unrea
 #   six have none. A stored generated
 #   column would have kept one, at the price of a full rewrite of 147M credit rows to
 #   migrate and 33 bytes of heap per key column for ever, to hold a value nothing reads;
-#   docs/architecture.md, "Keys over free text", has the measurement.
+#   docs/architecture/graph-keys.md, "Keys over free text", has the measurement.
 # - That index leads with the relation's fixed-size column, so it is also the walk from
 #   that end, and each relation's `<relation>_reverse` index retires into it.
 # - The walk from the free-text end, where a consumer takes it, is a hash index on the
@@ -77,7 +77,7 @@ _FREE_TEXT_KEYS: dict[str, _FreeTextKey] = {
 # all skip it. The new indexes are built before the old key goes: the relation is
 # never without a uniqueness rule, and `CREATE INDEX` here takes the lock that stops a
 # concurrent loader, which is why the upgrade is run with the loaders stopped
-# (docs/architecture.md, "Keys over free text").
+# (docs/architecture/graph-keys.md, "Keys over free text").
 _FREE_TEXT_KEY_MIGRATION = """
 DO $rekey_{relation}$
 DECLARE

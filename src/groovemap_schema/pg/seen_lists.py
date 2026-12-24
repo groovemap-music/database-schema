@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 # seen". `loader_seen.lists` is the guard: it is unlogged too, so the same recovery empties it,
 # and a list is intact for an extraction only while its row there says the list was started
 # before the extraction (less `SEEN_LIST_CLOCK_MARGIN`). `loader_seen.start` is the one way to
-# empty a list, and it stamps the row in the same transaction. See docs/architecture.md, "Reload
+# empty a list, and it stamps the row in the same transaction. See docs/architecture/reload-seen-lists.md, "Reload
 # seen lists".
 SEEN_LIST_SCHEMA = "loader_seen"
 SEEN_LIST_REGISTRY = "loader_seen.lists"

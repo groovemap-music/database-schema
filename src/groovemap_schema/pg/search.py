@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 # the rows that survive its LIMIT. A side table rather than a column on `releases`: adding
 # and filling a column rewrites every release row (19.6M new tuples, each inserted into every
 # index on `releases`), while the side table is created empty and filled without writing to
-# `releases` at all. See docs/architecture.md, "Release title search vector".
+# `releases` at all. See docs/architecture/search.md, "Release title search vector".
 # `public.master_search` is the same design for `masters` (gm-database-schema-nu0c), carrying
 # the master's year for the decade facet as well; see "Master title search vector".
 #
@@ -569,7 +569,7 @@ _RELEASE_SEARCH = _SearchSideTable(
 )
 _RELEASE_SEARCH_STATEMENTS: list[tuple[str, str]] = _search_statements(_RELEASE_SEARCH)
 
-# Removes everything above, for the rollback in `docs/architecture.md`.
+# Removes everything above, for the rollback in `docs/architecture/search.md`.
 RELEASE_SEARCH_ROLLBACK_STATEMENTS: tuple[str, ...] = _search_rollback_statements(_RELEASE_SEARCH)
 
 
@@ -581,7 +581,7 @@ RELEASE_SEARCH_ROLLBACK_STATEMENTS: tuple[str, ...] = _search_rollback_statement
 # match and `masters` only for the rows that survive its LIMIT. `year` is `MASTER_YEAR`
 # verbatim, text as catalog-api reads it today: its `year::int` filter and `~ '^[0-9]{4}$'`
 # decade test apply to the stored value unchanged, and no document value can make a trigger
-# fail. See docs/architecture.md, "Master title search vector".
+# fail. See docs/architecture/search.md, "Master title search vector".
 MASTER_SEARCH_TABLE = "public.master_search"
 MASTER_SEARCH_INDEX = "idx_master_search_title_tsv"
 MASTER_TITLE_TSVECTOR = "to_tsvector('english', COALESCE(data->>'title', ''))"
@@ -602,5 +602,5 @@ _MASTER_SEARCH = _SearchSideTable(
 )
 _MASTER_SEARCH_STATEMENTS: list[tuple[str, str]] = _search_statements(_MASTER_SEARCH)
 
-# Removes everything above, for the rollback in `docs/architecture.md`.
+# Removes everything above, for the rollback in `docs/architecture/search.md`.
 MASTER_SEARCH_ROLLBACK_STATEMENTS: tuple[str, ...] = _search_rollback_statements(_MASTER_SEARCH)

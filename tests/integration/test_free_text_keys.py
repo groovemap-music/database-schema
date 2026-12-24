@@ -6,7 +6,7 @@ through the statements the loaders run: named columns under a target-less `ON CO
 Each one gets its own database, so the upgrade test can stand up the shape a deployed database has.
 
 The tests at the end cover the two keys that stay btrees, `provider_aliases.external_id` and
-`musicbrainz.external_links.url`. They hold the sizes docs/architecture.md measured to the engine.
+`musicbrainz.external_links.url`. They hold the sizes docs/architecture/graph-keys.md measured to the engine.
 """
 
 from __future__ import annotations
@@ -56,9 +56,9 @@ LONG_ROLE = "Featuring [" + incompressible(2) + "]"
 # A second person who differs from the first only past the limit, where a prefix key would stop.
 SHARED_PREFIX_NAME = LONG_NAME + incompressible(3, characters=4)
 
-# Sized from the dumps docs/architecture.md measured, as incompressible text so the engine has to
+# Sized from the dumps docs/architecture/graph-keys.md measured, as incompressible text so the engine has to
 # take them at full size: the longest matrix value is 758 bytes, and the longest real URL stores at
-# 2252. The service name is the 40 bytes docs/architecture.md measured the link key's room with.
+# 2252. The service name is the 40 bytes docs/architecture/graph-keys.md measured the link key's room with.
 LARGEST_ALIAS = incompressible(4, characters=253)
 LARGEST_URL = "https://example.org/#" + incompressible(5, characters=744)
 LONG_SERVICE = "s" * 40

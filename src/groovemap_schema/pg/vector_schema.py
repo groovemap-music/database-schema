@@ -128,7 +128,7 @@ _CREATE_EMBEDDING_PIPELINE_ROLE_STATEMENT = (
 # below), `loader_extraction_latch` is the one read-only grant on `public`:
 # analytics-engine's nightly similar-artists job reads it to skip while a
 # Discogs or MusicBrainz load runs, and it fails outright without that read.
-# docs/architecture.md records it as that exception to ADR 0013's "It holds no
+# docs/architecture/vectors.md records it as that exception to ADR 0013's "It holds no
 # other privilege."
 _PIPELINE_ROLE_STATEMENTS: list[tuple[str, str]] = [
     _CREATE_EMBEDDING_PIPELINE_ROLE_STATEMENT,

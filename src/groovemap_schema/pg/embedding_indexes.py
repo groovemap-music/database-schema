@@ -34,7 +34,7 @@ logger = logging.getLogger("groovemap_schema.postgres")
 # standing memory setting changes." `build_artist_embeddings_index` below is
 # that procedure -- an explicit, operator-invoked build/rebuild, never
 # something the initializer decides to do on its own. See
-# docs/architecture.md, "Building the artist HNSW index", for how an operator
+# docs/architecture/vectors.md, "Building the artist HNSW index", for how an operator
 # runs it.
 ARTIST_EMBEDDINGS_HNSW_INDEX_NAME = "idx_artist_embeddings_embedding_hnsw"
 
@@ -137,7 +137,7 @@ async def build_artist_embeddings_index(cursor: Any, *, maintenance_work_mem: st
     `rebuild=True` runs `REINDEX INDEX` instead, which does -- see the module
     comment above `_ARTIST_EMBEDDINGS_HNSW_INDEX_REINDEX_STATEMENT` for why
     plain `REINDEX` and not `CONCURRENTLY`. Use `rebuild=True` after a bulk
-    embedding recompute has changed the indexed rows; see docs/architecture.md,
+    embedding recompute has changed the indexed rows; see docs/architecture/vectors.md,
     "The bulk-recompute load order", for when that index should exist at all
     during such a load.
 
@@ -180,7 +180,7 @@ async def build_artist_embeddings_index(cursor: Any, *, maintenance_work_mem: st
 
 # ── Per-model_version partial HNSW indexes (ADR 0013 follow-on, gm-database-schema-19g5) ──
 # `build_artist_embeddings_index` above proves out one whole-table index and the
-# "bulk-recompute load order" (docs/architecture.md) it is documented against: drop the
+# "bulk-recompute load order" (docs/architecture/vectors.md) it is documented against: drop the
 # index, bulk-load the new model_version, rebuild. That order works, but it leaves
 # `catalog-api`'s kNN retrieval (gm-catalog-api-2zsq) without a usable index for the
 # entire load -- a full sequential scan of 1M+ halfvec rows, or reads blocked behind
@@ -192,7 +192,7 @@ async def build_artist_embeddings_index(cursor: Any, *, maintenance_work_mem: st
 # side, and `catalog-api` never sees a gap.
 #
 # The functions below are the maintainer's 2026-09-25 decision replacing the whole-table
-# flow as the one the monthly refresh actually runs -- see docs/architecture.md, "Serving
+# flow as the one the monthly refresh actually runs -- see docs/architecture/vectors.md, "Serving
 # kNN through the monthly refresh: per-version partial indexes", for the full operator
 # sequence. `build_artist_embeddings_index`/`ARTIST_EMBEDDINGS_HNSW_INDEX_NAME` are kept,
 # unchanged, as a documented alternative for an operator who wants a single index over
@@ -325,7 +325,7 @@ async def build_artist_embeddings_version_index(
     An operator runs this explicitly, on a direct, `autocommit=True` admin connection --
     never the connection pool the initializer and application services share, and never a
     step `create_postgres_schema` takes on its own -- after `analytics-engine`'s monthly
-    load has written the new `model_version`'s rows (docs/architecture.md, "Serving kNN
+    load has written the new `model_version`'s rows (docs/architecture/vectors.md, "Serving kNN
     through the monthly refresh: per-version partial indexes"):
 
     1. Re-checks the same `vector` extension guard as the table and the whole-table index.
@@ -432,7 +432,7 @@ async def retire_artist_embeddings_version(cursor: Any, model_version: str, inde
     An operator runs this on the same direct, `autocommit=True` admin connection as
     `build_artist_embeddings_version_index`, after `catalog-api` has switched its active
     `model_version` away from this one (the module comment above and
-    docs/architecture.md, "Serving kNN through the monthly refresh: per-version partial
+    docs/architecture/vectors.md, "Serving kNN through the monthly refresh: per-version partial
     indexes", cover the full sequence) -- never before the switch, and never for the
     `model_version` currently being served.
 

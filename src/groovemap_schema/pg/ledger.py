@@ -798,7 +798,7 @@ $identity_ledger_request_rebuild$
 
 
 # What the upgrade to the tables added, removed again, for the rollback in
-# `docs/architecture.md`.  Nothing here touches a source's rows, the tables hold only
+# `docs/architecture/identity-ledger.md`.  Nothing here touches a source's rows, the tables hold only
 # derived rows, and emptying the state row is what the previous release reads as "not
 # refreshed yet" once its statements have recreated the views.
 IDENTITY_LEDGER_ROLLBACK_STATEMENTS: tuple[str, ...] = (

@@ -33,7 +33,7 @@ logger = logging.getLogger("groovemap_schema.postgres")
 #
 # A surrogate release id avoids repeating the long model-version label in every artist row.
 # These replace the unreleased rank-row contract; existing scratch databases must reset the
-# two tables explicitly (see docs/architecture.md), never silently from the initializer.
+# two tables explicitly (see docs/architecture/similar-artists.md), never silently from the initializer.
 _ARTIST_EMBEDDING_RELEASES_STATEMENT = (
     "public.artist_embedding_releases table",
     """

@@ -63,7 +63,7 @@ POSTGRES_HOST=localhost NEO4J_HOST=localhost GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1
 only after PostgreSQL and Neo4j both succeed; deployment uses that exit status as its readiness
 dependency. On PostgreSQL, success also means every declared table column has its declared type,
 nullability and default once the statements have run, and the package version is then recorded in
-`public.database_schema_version`. See [declared columns](docs/architecture.md#declared-columns-and-the-applied-version).
+`public.database_schema_version`. See [declared columns](docs/architecture/initializer.md#declared-columns-and-the-applied-version).
 
 ## Upgrading with `--plan`
 
@@ -132,7 +132,7 @@ rules. It never connects to or mutates a live database. Schema application, vers
 The integration tier applies both production schema initializers twice, compares the schema
 catalogs after each pass, and proves sentinel data survives. The containers and their volumes
 are removed on exit. It must pass for a change to merge, and CI runs it through the shared
-reusable workflow. See the [integration tiers](docs/architecture.md#integration-tiers) for the
+reusable workflow. See the [integration tiers](docs/architecture/integration-tiers.md#integration-tiers) for the
 engine it pins and what it proves.
 
 ## What the initializer builds
@@ -163,7 +163,7 @@ them and writes rows into none. Every relation is applied on every supported Pos
 | `discogs-sql-loader` and `catalog-api` | 1: `graph.release_degree`, split |
 
 The contract names the owner of each relation individually. See the
-[graph schema](docs/architecture.md#graph-schema) and the
+[graph schema](docs/architecture/graph.md#graph-schema) and the
 [SQL/PGQ removal notes](docs/sql-pgq-removal.md).
 
 ## Compatibility and runtime boundary
