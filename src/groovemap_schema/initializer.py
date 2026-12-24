@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -35,6 +36,7 @@ from psycopg import sql
 
 from groovemap_schema import __version__
 from groovemap_schema.neo4j import create_neo4j_schema
+from groovemap_schema.plan import PLAN_EXIT_DROPS, SchemaPlan, plan_postgres_schema, render_plan
 from groovemap_schema.postgres import ALLOW_RETIRED_DROP_ENV, EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
 
 
@@ -373,6 +375,43 @@ async def _init_neo4j() -> bool:
     return await _initialize_store("neo4j", _apply_neo4j_schema)
 
 
+async def _plan_postgres(params: dict[str, Any]) -> SchemaPlan:
+    """Plan the PostgreSQL schema inside one read-only transaction, then roll it back.
+
+    The transaction is read-only on the server (`set_read_only`), so a write fails with 25006 even
+    if a statement were misjudged. Nothing is created: not the database, a role, nor an extension.
+    """
+    async with await psycopg.AsyncConnection.connect(**params) as connection:
+        await connection.set_read_only(True)
+        try:
+            async with connection.cursor() as cursor:
+                return await plan_postgres_schema(
+                    cursor,
+                    preprovisioned=_preprovisioned_enabled(),
+                    allow_retired_drop=_allow_retired_drop_enabled(),
+                )
+        finally:
+            await connection.rollback()
+
+
+async def plan_main() -> int:
+    """Print what the next run would send to PostgreSQL and return 0, or PLAN_EXIT_DROPS when it drops.
+
+    Starts no telemetry and no Neo4j driver, and never creates the database: a database that does not
+    exist yet is reported as a failure, and the first real run creates it.
+    """
+    setup_logging(SERVICE_NAME, log_file=Path("/logs/database-schema.log"))
+    params = _postgres_connection_params()
+    try:
+        plan = await _plan_postgres(params)
+    except Exception as error:
+        logger.error("Could not plan the PostgreSQL schema", error=str(error))
+        print(f"{SERVICE_NAME}: cannot plan: {error}", file=sys.stderr)  # noqa: T201 -- the plan is this command's output
+        return 1
+    print(render_plan(plan, database=POSTGRES_DATABASE))  # noqa: T201 -- the plan is this command's output
+    return PLAN_EXIT_DROPS if plan.drops else 0
+
+
 async def main() -> int:
     """Run the one-shot initializer and return its process status."""
     setup_logging(SERVICE_NAME, log_file=Path("/logs/database-schema.log"))
@@ -427,8 +466,17 @@ def cli(argv: list[str] | None = None) -> NoReturn:
         description="Apply the GrooveMap PostgreSQL and Neo4j schemas.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.parse_args(argv)
-    raise SystemExit(asyncio.run(main()))
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help=(
+            "connect to PostgreSQL read-only, print the statements the next run would send in order with every "
+            "DROP marked, and exit without writing. Exit status 0: nothing is dropped; "
+            f"{PLAN_EXIT_DROPS}: the plan drops something; 1: the plan could not be made. Neo4j is not planned"
+        ),
+    )
+    args = parser.parse_args(argv)
+    raise SystemExit(asyncio.run(plan_main() if args.plan else main()))
 
 
 if __name__ == "__main__":
