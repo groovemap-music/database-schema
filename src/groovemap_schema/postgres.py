@@ -191,6 +191,9 @@ from groovemap_schema.pg.graph_vocabulary import (
     _strip_person_name_function,
     _text_key_function,
 )
+from groovemap_schema.pg.identity import (
+    _IDENTITY_TABLES,
+)
 from groovemap_schema.pg.insights import (
     _INSIGHTS_TABLES,
 )
@@ -237,6 +240,9 @@ from groovemap_schema.pg.musicbrainz import (
     _MUSICBRAINZ_TABLES,
     _relationship_key_function,
     _widen_to_bigint,
+)
+from groovemap_schema.pg.operations import (
+    _OPERATIONS_TABLES,
 )
 from groovemap_schema.pg.retired_indexes import (
     _RETIRE_BTREE_INDEX,
@@ -325,6 +331,7 @@ from groovemap_schema.pg.similarity import (
     retire_artist_similar_artists_version,
 )
 from groovemap_schema.pg.users import (
+    _USER_ACCOUNT_TABLES,
     _USER_TABLES,
 )
 from groovemap_schema.pg.vector_schema import (

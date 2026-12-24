@@ -13,6 +13,19 @@ orchestration.
 - **Operators** run the image once per deployment. See the
   [runtime configuration](docs/runtime-configuration.md).
 
+## Where the PostgreSQL schema lives
+
+Each area of the PostgreSQL schema has its own module under
+[`src/groovemap_schema/pg/`](src/groovemap_schema/pg/__init__.py): `entities`, `users`, `identity`,
+`operations`, `insights`, `activity`, `musicbrainz`, the `graph_*` modules, `ledger`, `search`,
+`seen_lists`, and the vector modules. The package docstring says what each one holds. To add a
+column or an index, edit the module for its table's area. Other repositories import from
+[`groovemap_schema.postgres`](src/groovemap_schema/postgres.py), which re-exports every definition
+and applies them in the order its `_schema_statements()` gives. A new statement list joins that
+order there. `tests/test_postgres_statement_identity.py` pins the bytes and order of every
+statement the initializer sends, so a change that moves a digest is a schema change and has to
+say so.
+
 ## Quick start
 
 ```bash
