@@ -34,14 +34,25 @@ LOCAL_STATE_DECOYS = (".beads/issues.jsonl", ".beads/backup/issues.jsonl", ".bh/
 STRAY_DECOYS = ("notes.md", "docs/untracked-draft.md")
 WHEEL_REQUIRED = (
     "groovemap_schema/__init__.py",
+    "groovemap_schema/postgres.py",
+    "groovemap_schema/pg/__init__.py",
+    "groovemap_schema/pg/graph.py",
     "groovemap_schema/declared_columns.json",
     "groovemap_schema/contracts/persistence/v1/compatibility.json",
 )
+# The wheel holds the one package and its metadata, nothing else: no docs (the spikes and audits
+# under docs/ among them), tests or scripts.
+WHEEL_TREES = ("groovemap_schema/", "groovemap_database_schema-")
 
 
 def outside_include_list(members: list[str]) -> list[str]:
     """Return the sdist members, relative to the archive's top directory, that the include list does not allow."""
     return sorted(m for m in members if m not in INCLUDED_FILES and not any(m.startswith(f"{tree}/") for tree in INCLUDED_TREES))
+
+
+def outside_wheel_package(names: list[str]) -> list[str]:
+    """Return the wheel members that are neither the package nor its .dist-info metadata."""
+    return sorted(name for name in names if not name.startswith(WHEEL_TREES))
 
 
 def sdist_members(archive: Path) -> list[str]:
@@ -148,6 +159,9 @@ def main() -> None:
         missing = [name for name in WHEEL_REQUIRED if name not in wheel_names]
         if missing:
             raise SystemExit(f"the wheel built from {staged_sdist.name} is missing {missing}")
+        stray_in_wheel = outside_wheel_package(sorted(wheel_names))
+        if stray_in_wheel:
+            raise SystemExit(f"the wheel built from {staged_sdist.name} ships files outside the package: {stray_in_wheel[:20]}")
 
     print(f"sdist ships only its include list ({len(members)} files); its wheel builds complete")
 
