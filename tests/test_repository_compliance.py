@@ -107,3 +107,87 @@ def test_release_must_publish_both_platforms_from_a_complete_context(tmp_path: P
 
     assert result.returncode != 0
     assert "release does not execute the full shared release contract" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after", "message"),
+    [
+        pytest.param(".github/workflows/ci.yml", "  automation-pin:\n", "  pin-check:\n", "automation-pin job", id="job-renamed"),
+        pytest.param(
+            ".github/workflows/ci.yml", "    name: Automation pin\n", "    name: Pin\n", "automation-pin job is missing", id="check-name-changed"
+        ),
+        pytest.param(".github/workflows/ci.yml", "          persist-credentials: false\n", "", "persist-credentials", id="credentials-persisted"),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "      contents: read\n    steps:",
+            "      contents: write\n    steps:",
+            "contents: read",
+            id="write-permission",
+        ),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/checkout@v7",
+            "only action",
+            id="checkout-unpinned",
+        ),
+        pytest.param(".github/workflows/ci.yml", "--verify\n", "\n", "automation-pin job is missing", id="verifier-network-mode-dropped"),
+        pytest.param(
+            ".github/CODEOWNERS",
+            "/.github/workflows/ @groovemap-music/maintainers\n",
+            "",
+            "CODEOWNERS must name /.github/workflows/",
+            id="codeowners-workflows",
+        ),
+        pytest.param(
+            ".github/CODEOWNERS",
+            "/scripts/verify-automation-pin.py @groovemap-music/maintainers\n",
+            "",
+            "CODEOWNERS must name /scripts",
+            id="codeowners-verifier",
+        ),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "    steps:\n",
+            "    steps:\n      - uses: actions/setup-python@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+            "only action",
+            id="extra-action",
+        ),
+    ],
+)
+def test_the_caller_owned_pin_job_and_its_ownership_are_required(tmp_path: Path, path: str, before: str, after: str, message: str) -> None:
+    indexed_fixture(tmp_path)
+    target = tmp_path / path
+    text = target.read_text()
+    assert text.count(before) == 1
+    target.write_text(text.replace(before, after))
+
+    result = subprocess.run(  # noqa: S603 - actual repository-owned checker in an isolated fixture
+        [sys.executable, str(tmp_path / "scripts" / "check-repository.py")],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_a_hidden_automation_reference_fails_the_offline_check(tmp_path: Path) -> None:
+    indexed_fixture(tmp_path)
+    workflow = tmp_path / ".github" / "workflows" / "release.yml"
+    workflow.write_text(
+        workflow.read_text() + '\n  # a quoted reuse\n  x:\n    uses: "groovemap-music/automation/.github/workflows/reusable-ci.yml@main"\n'
+    )
+
+    result = subprocess.run(  # noqa: S603 - actual repository-owned checker in an isolated fixture
+        [sys.executable, str(tmp_path / "scripts" / "check-repository.py")],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "automation pin check" in result.stderr

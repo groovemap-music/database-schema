@@ -86,5 +86,16 @@ def test_setup_fetches_the_pinned_hygiene_script_and_check_runs_it_against_origi
 def test_hygiene_recipe_is_the_documented_pinned_sha_recipe() -> None:
     justfile = (ROOT / "Justfile").read_text()
     assert "\nhygiene *args:\n    #!/usr/bin/env bash\n" in justfile
-    assert "reusable-ci\\.yml@([^[:space:]]+)" in justfile
+    assert "scripts/verify-automation-pin.py" in justfile
+    assert "--print-sha reusable-ci.yml" in justfile
     assert 'show "$pin:scripts/publication-hygiene.py"' in justfile
+
+
+def test_fetch_verifies_the_pin_against_its_tag_before_fetching_and_check_stays_offline() -> None:
+    justfile = (ROOT / "Justfile").read_text()
+    recipe = justfile.split("\nhygiene *args:\n", 1)[1]
+    # --verify (network) is requested only for --fetch, and runs before the fetch command.
+    assert recipe.index("verify=(--verify)") < recipe.index("verify-automation-pin.py") < recipe.index("fetch --quiet")
+    assert 'rev-parse --verify FETCH_HEAD)" != "$pin"' in recipe
+    # Only --fetch selects the network mode; the offline `just check` run only parses.
+    assert 'if [[ "${1:-}" == --fetch ]]; then\n      verify=(--verify)' in recipe
