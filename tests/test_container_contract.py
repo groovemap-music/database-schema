@@ -214,7 +214,7 @@ def test_dependabot_pull_requests_run_the_ordinary_required_ci_graph() -> None:
     assert "schedule:" in workflow
     assert "workflow_dispatch:" in workflow
     jobs = workflow.split("jobs:\n", 1)[1]
-    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required"]
+    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required", "automation-pin"]
     assert "jobs:\n  required:" in workflow
     assert "github.actor" not in workflow.lower()
     assert "dependabot" not in workflow.lower()
