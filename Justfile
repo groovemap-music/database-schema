@@ -7,7 +7,7 @@ setup:
     just hygiene --fetch
     uv sync --dev --frozen
 
-check: format-check lint typecheck coverage contract-check repository-check install-check license-check secret-scan bump-preview (hygiene "--base" "origin/main")
+check: format-check lint typecheck coverage contract-check repository-check sdist-check install-check license-check secret-scan bump-preview (hygiene "--base" "origin/main")
 
 format:
     uv run ruff format .
@@ -49,6 +49,11 @@ contract-check:
 
 repository-check:
     uv run python scripts/check-repository.py
+
+# Build the sdist from the working tree and from a copy of the tracked files with decoy local state,
+# in temporary directories, and fail if either ships a file outside pyproject.toml's include list.
+sdist-check:
+    uv run python scripts/check_sdist.py
 
 build:
     uv build --out-dir dist --clear

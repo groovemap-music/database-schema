@@ -55,6 +55,13 @@ packages = ["src/groovemap_schema"]
 [tool.hatch.build.targets.wheel.force-include]
 "contracts" = "groovemap_schema/contracts"
 
+# Ship only what building the wheel needs. Hatchling's sdist honours the tracked .gitignore but not
+# .git/info/exclude, so without this list a local build packs every untracked directory (the issue
+# tracker under .beads/ and .bh/ included). Hatchling always adds pyproject.toml, .gitignore, the
+# readme and the license-files on top. scripts/check_sdist.py enforces the list in `just check`.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "contracts"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 

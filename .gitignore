@@ -20,3 +20,8 @@ htmlcov/
 secrets/
 *.pem
 *.key
+
+# Local agent and issue-tracker state; never part of the repository or a package.
+.beads/
+.bh/
+.100x/

@@ -12,6 +12,8 @@ Schema-init no longer fails when several copies start at once, as happens with a
 
 A schema-init exit of 0 now means the database matches the declared schema, not only that no statement raised. Every statement is idempotent, so a column changed by hand kept its wrong type, nullability or default through every rerun, and the init still exited 0. After the apply, the init now compares every declared table column's type, nullability and default with the catalog, logs each difference as `Schema drift`, and exits 1. It does not change an existing column: restore it, or apply the migration that should have, then rerun. A column the schema does not declare is logged as a warning and fails nothing. The declared columns ship in the package as `declared_columns.json`. A clean apply now records its package version in a new one-row table, `public.database_schema_version`. When that row shows a newer package has applied the database, as after an image rollback, drift is logged as warnings and the init still exits 0. A deliberate schema rollback that undoes a newer version's changes should also delete that row. The comparison is one catalog read per init and takes no table lock.
 
+A source distribution built locally now holds only `src/`, `contracts/`, `pyproject.toml`, `README.md`, `LICENSE`, `NOTICE` and `.gitignore`. Before, hatchling packed every file the tracked `.gitignore` did not exclude, so a build in a checkout with local issue-tracker state under `.beads/` and `.bh/` made a 54.5 MB sdist holding it; even a clean clone shipped the docs, tests, scripts and `.github`. The tracked `.gitignore` now also ignores `.beads/`, `.bh/` and `.100x/`. The wheel, the image and the schema are unchanged.
+
 ## v0.17.0 (2026-12-01)
 
 ### Release notes
