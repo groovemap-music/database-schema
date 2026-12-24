@@ -1282,7 +1282,7 @@ class TestCrossRepoIndexNameAgreement:
     module. `_artist_embeddings_version_index_create_statement` must reproduce the same
     statement text byte-for-byte given the same inputs -- proof the two repositories agree
     in practice, not merely by design, without this module reimplementing the slug-and-digest
-    derivation itself (see the module comment above `_valid_index_name` in postgres.py).
+    derivation itself (see the module comment above `_valid_index_name` in `groovemap_schema/pg/embedding_indexes.py`).
     """
 
     @pytest.mark.parametrize(
@@ -1483,7 +1483,7 @@ class TestBuildArtistEmbeddingsVersionIndex:
 class TestRetireArtistEmbeddingsVersion:
     """`retire_artist_embeddings_version` is the cleanup half of the per-`model_version`
     flow: drop the superseded index, then delete its rows -- see the module comment above
-    `build_artist_embeddings_version_index` in postgres.py for why the index is dropped
+    `build_artist_embeddings_version_index` in `groovemap_schema/pg/embedding_indexes.py` for why the index is dropped
     first.
     """
 

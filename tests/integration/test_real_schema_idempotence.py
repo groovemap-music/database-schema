@@ -643,7 +643,7 @@ async def assert_the_embedding_pipeline_role_matches_the_server() -> None:
     assert graph_write == [(False,)]
 
     # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally
-    # (see the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so this
+    # (see the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in `pg/similarity.py`), so this
     # grant, unlike the one on `artist_embeddings` below, holds with or without pgvector.
     for table in ("public.artist_similar_artists", "public.artist_embedding_releases"):
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
@@ -1330,7 +1330,7 @@ async def test_derived_refresh_job_keys_claim_locks_and_repeated_initialization(
 
 # ── Precomputed similar-artist lists and the embedding-release pointer (D serving mode) ──
 # `artist_similar_artists` and `artist_embedding_releases` are created unconditionally (see
-# the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in postgres.py), so -- unlike the
+# the module comment above `_ARTIST_SIMILARITY_STATEMENTS` in `pg/similarity.py`), so -- unlike the
 # HNSW sections above -- these tests need no pgvector gate.
 
 _SIMILARITY_FIXTURE_SOURCE_DUMP_DATE = date(2026, 9, 1)

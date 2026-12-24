@@ -90,6 +90,10 @@ lines-after-imports = 2
 "**/__init__.py" = ["F401"]
 "tests/**/*.py" = ["PLC", "S105", "T201"]
 "scripts/*.py" = ["S108", "T201"]
+# Every import in the facade is a re-export: `groovemap_schema.postgres` is the import path other
+# repositories use for the names `groovemap_schema.pg` defines, and `tests/test_postgres_statement_identity.py`
+# checks the ones they use.
+"src/groovemap_schema/postgres.py" = ["F401"]
 
 [tool.mypy]
 python_version = "3.14"
