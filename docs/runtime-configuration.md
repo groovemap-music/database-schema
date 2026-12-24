@@ -184,7 +184,7 @@ shutdown force-flushes the tracer provider and then the meter provider.
 | `groovemap.runtime.event_loop.lag` | histogram, seconds | none | the event-loop monitor, sampled once a second |
 | `process.*` and `cpython.gc.*` | observable counters and gauges | see the runtime contract | the runtime's process view, installed by `setup_telemetry` |
 
-`db.client.operation.duration` and `db.client.operation.duration`, `db.client.connection.wait_time` and `groovemap.schema_init.duration`
+`db.client.operation.duration`, `db.client.connection.wait_time` and `groovemap.schema_init.duration`
 use the runtime's seconds-scale bucket boundaries, 0.1 ms to 60 s. A longer observation, such as the
 session around a long index build or migration, is counted in the `+Inf` bucket; the histogram's count
 and sum stay exact.
