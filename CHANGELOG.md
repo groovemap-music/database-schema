@@ -2,7 +2,9 @@
 
 All notable changes to the GrooveMap database schema will be documented here.
 
-## Unreleased
+## v0.18.0 (2026-12-25)
+
+### Release notes
 
 The package now says what the README already told other services: contract v1 is stable. The package classifier moves from `Development Status :: 3 - Alpha` to `Development Status :: 5 - Production/Stable`, and the README states that contract v1 is the compatibility promise and what it covers. The rules themselves are unchanged: additive changes stay within v1, and renames, removals, type changes, constraint changes or changed relationship semantics need a new major contract and a migration. The package version stays `0.x` and `major_version_zero` stays `true`; moving to `1.0.0` is a release decision for the operator. No schema, configuration or manual step changes.
 
@@ -15,6 +17,33 @@ Schema-init no longer fails when several copies start at once, as happens with a
 A schema-init exit of 0 now means the database matches the declared schema, not only that no statement raised. Every statement is idempotent, so a column changed by hand kept its wrong type, nullability or default through every rerun, and the init still exited 0. After the apply, the init now compares every declared table column's type, nullability and default with the catalog, logs each difference as `Schema drift`, and exits 1. It does not change an existing column: restore it, or apply the migration that should have, then rerun. A column the schema does not declare is logged as a warning and fails nothing. The declared columns ship in the package as `declared_columns.json`. A clean apply now records its package version in a new one-row table, `public.database_schema_version`. When that row shows a newer package has applied the database, as after an image rollback, drift is logged as warnings and the init still exits 0. A deliberate schema rollback that undoes a newer version's changes should also delete that row. The comparison is one catalog read per init and takes no table lock.
 
 A source distribution built locally now holds only `src/`, `contracts/`, `pyproject.toml`, `README.md`, `LICENSE`, `NOTICE` and `.gitignore`. Before, hatchling packed every file the tracked `.gitignore` did not exclude, so a build in a checkout with local issue-tracker state under `.beads/` and `.bh/` made a 54.5 MB sdist holding it; even a clean clone shipped the docs, tests, scripts and `.github`. The tracked `.gitignore` now also ignores `.beads/`, `.bh/` and `.100x/`. The wheel, the image and the schema are unchanged.
+
+### Feat
+
+- **initializer**: add --plan to preview a run read-only
+- **postgres**: add dump_version to the Discogs entity tables
+
+### Fix
+
+- **security**: verify the automation pin is the release tag its comment names
+- **packaging**: promote patched runtime dependency metadata
+- **security**: replace vulnerable JSON codec with patched compatibility bridge
+- **docs**: list each runtime metric once and pin the list to the code
+- **postgres**: compare each capture trigger's definition, not how many exist
+- **postgres**: make the schema run's summary counts add up
+- **initializer**: refuse to start without an explicit host or non-default passwords
+- **release**: read the version from commit subjects, and reject an empty release
+- **build**: ship only the package in the sdist, and ignore local tracker state
+- **integration**: run the Neo4j half without PostgreSQL or the network
+- **postgres**: fail the init when a declared column drifts, and record the applied version
+- **schema-init**: let initializers started together all succeed
+- **postgres**: refuse to drop a non-empty retired table unless allowed
+- **postgres**: let a rerun skip the Discogs entity indexes and columns
+
+### Refactor
+
+- **postgres**: give native identity and operational tables their own modules
+- **postgres**: split postgres.py by area into groovemap_schema.pg
 
 ## v0.17.0 (2026-12-01)
 
