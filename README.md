@@ -168,6 +168,12 @@ The contract names the owner of each relation individually. See the
 
 ## Compatibility and runtime boundary
 
+**Stability.** Contract v1 is stable, and it is the compatibility promise this package makes:
+other services may rely on it. It covers the schemas and relations recorded in
+[`compatibility.json`](contracts/persistence/v1/compatibility.json). The rules below say what may
+change within it. The `0.x` package version is a release-numbering choice and does not limit the
+contract.
+
 Additive changes may remain within a contract version. Renames, removals, type changes,
 constraint changes, or changed relationship semantics require a new major contract and an
 explicit migration. Rollouts follow expand, migrate consumers, then contract.
