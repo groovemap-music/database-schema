@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
@@ -13,9 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/groovemap-music/database-schema"
-AUTOMATION_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-CI_AUTOMATION_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
+PYTHON_LIBRARIES_REVISION = "a81314453ac6d72870d415567d0fac330e5a9278"
+# Automation pins are `@<40-lowercase-hex commit> # v<semver>`, so Dependabot can move the SHA
+# release by release. The checker validates that shape, not one fixed revision.
+AUTOMATION_PIN = re.compile(r"[0-9a-f]{40} # v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 
 
 def require(condition: bool, message: str) -> None:
@@ -127,12 +129,15 @@ for fragment in (
 ci = (ROOT / ".github/workflows/ci.yml").read_text()
 release = (ROOT / ".github/workflows/release.yml").read_text()
 require("attestations: write" in release, "release.yml must grant the reusable release attestation permission")
-for workflow_name, workflow, reusable_name, approved_revision in (
-    ("ci.yml", ci, "reusable-ci.yml", CI_AUTOMATION_REVISION),
-    ("release.yml", release, "reusable-release.yml", AUTOMATION_REVISION),
+for workflow_name, workflow, reusable_name in (
+    ("ci.yml", ci, "reusable-ci.yml"),
+    ("release.yml", release, "reusable-release.yml"),
 ):
-    callers = re.findall(rf"uses:\s+groovemap-music/automation/\.github/workflows/{reusable_name}@([^\s]+)", workflow)
-    require(callers == [approved_revision], f"{workflow_name} must pin {reusable_name} to the approved automation commit")
+    callers = re.findall(rf"uses:\s+groovemap-music/automation/\.github/workflows/{reusable_name}@([^\n]*)", workflow)
+    require(
+        len(callers) == 1 and AUTOMATION_PIN.fullmatch(callers[0].rstrip()) is not None,
+        f"{workflow_name} must pin {reusable_name} to a full lowercase commit SHA followed by a '# vX.Y.Z' comment",
+    )
     require("groovemap-music/.github/" not in workflow, f"{workflow_name} retains the superseded shared-workflow repository")
     require("secrets: inherit" not in workflow, f"{workflow_name} must pass only the secrets required by its reusable workflow")
 
@@ -168,13 +173,56 @@ for forbidden in (
     require(forbidden not in ci.lower(), f"CI retains obsolete private-library credential configuration: {forbidden}")
 ci_jobs = ci.split("jobs:\n", 1)[1]
 require(
-    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required"],
-    "CI must expose exactly the required caller job: there is one integration tier and it blocks",
+    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required", "automation-pin"],
+    "CI must expose exactly the required caller job and the caller-owned automation-pin job: there is one integration tier and it blocks",
 )
 require(
     "integration-command: just test-integration\n" in ci_jobs,
     "the required caller job must run the integration tier as its integration gate",
 )
+# The caller-owned pin check: a plain runs-on job beside the reusable one, never inside it and never
+# routed through check-command or setup-command, because the pinned reusable workflow decides
+# whether those run. Its code is this repository's own, so a pull request cannot swap it by changing the pin.
+pin_job = ci_jobs.split("\n  automation-pin:\n", 1)[1]
+for fragment in (
+    "    name: Automation pin\n",
+    "    runs-on: ubuntu-24.04\n",
+    "    permissions:\n      contents: read\n",
+    "          persist-credentials: false\n",
+    "        run: python3 -I -B scripts/verify-automation-pin.py --verify\n",
+):
+    require(fragment in pin_job, f"the automation-pin job is missing {fragment.strip()!r}")
+pin_uses = re.findall(r"^\s*(?:-\s+)?uses:\s*(\S+)", pin_job, re.MULTILINE)
+require(
+    len(pin_uses) == 1 and re.fullmatch(r"actions/checkout@[0-9a-f]{40}", pin_uses[0]) is not None,
+    "the automation-pin job's only action must be actions/checkout pinned to a full commit SHA",
+)
+for forbidden in ("secrets", "setup-", "check-command", "needs:", "env:", "token:"):
+    require(forbidden not in pin_job, f"the automation-pin job must not use {forbidden}")
+require("uses: groovemap-music/automation" not in pin_job, "the automation-pin job must be a plain runs-on job, not a reusable workflow call")
+require("verify-automation-pin" not in ci_jobs.split("\n  automation-pin:\n", 1)[0], "the pin check must not run inside the reusable job")
+require(
+    "verify-automation-pin" not in (ROOT / "Justfile").read_text().split("hygiene *args:", 1)[0],
+    "the pin check must not be reachable from check-command or setup-command recipes other than hygiene",
+)
+
+codeowners = ROOT / ".github/CODEOWNERS"
+if codeowners.is_file():
+    owned = [line.split()[0] for line in codeowners.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    for covered in ("/.github/workflows/", "/scripts/verify-automation-pin.py"):
+        require(covered in owned, f"CODEOWNERS must name {covered}, so changing the pin check needs the owners' review")
+
+# Every automation reference, parsed fail-closed and offline. The tag binding is `--verify`, which
+# needs the network and runs in `just hygiene --fetch` and the Automation pin CI job.
+_verifier_spec = importlib.util.spec_from_file_location("verify_automation_pin", ROOT / "scripts/verify-automation-pin.py")
+assert _verifier_spec is not None and _verifier_spec.loader is not None
+_verifier = importlib.util.module_from_spec(_verifier_spec)
+sys.modules[_verifier_spec.name] = _verifier
+_verifier_spec.loader.exec_module(_verifier)
+try:
+    _verifier.collect_pins(ROOT / ".github/workflows")
+except _verifier.PinError as error:
+    raise SystemExit(f"automation pin check: {error}") from error
 require("continue-on-error" not in ci, "the integration gate must fail the workflow")
 
 justfile = (ROOT / "Justfile").read_text()

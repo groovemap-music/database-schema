@@ -21,6 +21,7 @@ classifiers = [
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = [
+    "meteorjson>=3.13.0,<4",
     "groovemap-runtime[neo4j,otel,postgres]==0.1.0",
     "psycopg[binary]>=3.3.5",
 ]
@@ -68,11 +69,13 @@ allow-direct-references = true
 
 [tool.uv]
 exclude-newer = "7 days"
+# Admit only the vetted security-fix release; retain the default cooldown otherwise.
+exclude-newer-package = { meteorjson = "2026-12-10T00:00:00Z" }
 
 [tool.uv.sources]
 # The Commitizen rule [tool.commitizen] names; a dev-only local package, never shipped in the wheel.
 groovemap-commitizen-rule = { path = "tools/commitizen-rule", editable = true }
-groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "c440b6f8c23850ab20eb2851d4603cb63a58ce91" }
+groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "a81314453ac6d72870d415567d0fac330e5a9278" }
 
 [tool.ruff]
 line-length = 150

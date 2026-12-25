@@ -11,6 +11,9 @@
   [reload seen lists](architecture/reload-seen-lists.md#reload-seen-lists) both SQL loaders share for stale-row purges.
 - [Runtime configuration](runtime-configuration.md) — database endpoints, credentials,
   secret files, TLS, logging, image behavior, and the metrics and spans the initializer emits.
+- [Automation pin verification](automation-pin.md) — how the `groovemap-music/automation` pin is
+  bound to its release tag, the caller-owned `Automation pin` CI job, and the required-check
+  setting the operator makes in the repository ruleset.
 - [Persistence compatibility contract](../contracts/persistence/) — schema evolution policy
   and the tested runtime-library boundary.
 - [Spikes](spikes/) — time-boxed investigations and their verdicts. Each is a record of what
