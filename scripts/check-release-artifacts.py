@@ -7,6 +7,8 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+from check_sdist import outside_include_list, sdist_members
+
 
 DIST = Path("dist")
 wheel = next(DIST.glob("groovemap_database_schema-*.whl"))
@@ -30,3 +32,7 @@ with tarfile.open(source, "r:gz") as archive:
     for suffix in ("/LICENSE", "/NOTICE", "/README.md", "/src/groovemap_schema/initializer.py"):
         if not any(name.endswith(suffix) for name in names):
             raise SystemExit(f"source distribution is missing {suffix}")
+
+stray = outside_include_list(sdist_members(source))
+if stray:
+    raise SystemExit(f"source distribution ships files outside its include list: {stray[:20]}")

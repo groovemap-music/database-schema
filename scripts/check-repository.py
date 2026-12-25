@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import unicodedata
 from pathlib import Path
 
 
@@ -22,6 +23,33 @@ AUTOMATION_PIN = re.compile(r"[0-9a-f]{40} # v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise SystemExit(message)
+
+
+def heading_slug(heading: str) -> str:
+    """GitHub's anchor for a Markdown heading: lowercase, punctuation dropped, spaces to hyphens."""
+    text = re.sub(r"`([^`]*)`", r"\1", heading)
+    text = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", text).replace("*", "")
+    return "".join("-" if char == " " else char for char in text.lower() if char in " -_" or unicodedata.category(char)[0] in "LMN")
+
+
+def markdown_anchors(text: str) -> set[str]:
+    """Every fragment a link may name in a Markdown file: its headings (a repeat gets -1, -2, ...) and explicit ids."""
+    anchors: set[str] = set()
+    seen: dict[str, int] = {}
+    fence: str | None = None
+    for line in text.splitlines():
+        opening = re.match(r"^\s*(```+|~~~+)", line)
+        if opening:
+            marker = opening.group(1)[0] * 3
+            fence = marker if fence is None else (None if line.strip().startswith(fence) else fence)
+            continue
+        heading = re.match(r"^(#{1,6}) (.+?)\s*#*\s*$", line) if fence is None else None
+        if heading:
+            slug = heading_slug(heading.group(2))
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            anchors.add(slug if count == 0 else f"{slug}-{count}")
+    return anchors | set(re.findall(r'<a (?:id|name)="([^"]+)"', text))
 
 
 project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
@@ -41,6 +69,7 @@ for required in (
     "src/groovemap_schema/postgres.py",
     "docs/README.md",
     "docs/architecture.md",
+    "docs/architecture/inventory.md",
     "docs/runtime-configuration.md",
 ):
     require((ROOT / required).is_file(), f"required distribution file is missing: {required}")
@@ -219,6 +248,10 @@ test_integration_recipe = (
     "    bash scripts/test-integration.sh\n\n"
 )
 require(
+    "\ntest-integration-neo4j *args:\n    INTEGRATION_STORES=neo4j INTEGRATION_PULL=never bash scripts/test-integration.sh {{args}}\n\n" in justfile,
+    "just test-integration-neo4j must run the shared script for Neo4j alone, building and pulling nothing",
+)
+require(
     test_integration_recipe in justfile,
     "just test-integration must build pgvector onto the digest-pinned PostgreSQL 19 image, then run the shared script",
 )
@@ -295,6 +328,10 @@ docs_index = (ROOT / "docs/README.md").read_text()
 contracts_readme = (ROOT / "contracts/README.md").read_text()
 require("docs/README.md" in readme, "README must link the repository documentation index")
 require("just test-integration" in readme, "README must name the integration tier")
+require(
+    "just test-integration-neo4j" in readme and "Alpine package index" in readme and "pinned Neo4j image" in readme,
+    "README must say the integration tier needs the network and name the offline Neo4j-only run",
+)
 require("test-integration-pg19" not in readme, "README must not name the retired PostgreSQL 19 beta tier")
 require("architecture.md" in docs_index and "runtime-configuration.md" in docs_index, "documentation index is incomplete")
 for stale in ("SimplicityGuy", "schema-init"):
@@ -315,8 +352,17 @@ for markdown in (ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md")), *so
     for target in re.findall(r"(?<!!)\[[^]]+\]\(([^)]+)\)", markdown.read_text()):
         if target.startswith(("https://", "http://", "mailto:", "#")):
             continue
-        relative = target.split("#", 1)[0]
+        relative, _hash, fragment = target.partition("#")
         if relative:
             require((markdown.parent / relative).exists(), f"broken Markdown link in {markdown.relative_to(ROOT)}: {target}")
+        destination = markdown.parent / relative if relative else markdown
+        if fragment and destination.suffix == ".md" and destination.is_file():
+            require(fragment in markdown_anchors(destination.read_text()), f"broken Markdown anchor in {markdown.relative_to(ROOT)}: {target}")
+
+# The persistence contract, which other repositories vendor, names documentation by path and anchor.
+for documentation in re.findall(r'"documentation": "([^"]+)"', (ROOT / "contracts/persistence/v1/compatibility.json").read_text()):
+    relative, _hash, fragment = documentation.partition("#")
+    require((ROOT / relative).is_file(), f"contract documentation is missing: {documentation}")
+    require(not fragment or fragment in markdown_anchors((ROOT / relative).read_text()), f"contract documentation anchor is missing: {documentation}")
 
 print("repository distribution contract passed")

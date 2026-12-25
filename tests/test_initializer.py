@@ -83,6 +83,49 @@ class TestEnsurePostgresDatabase:
         cursor = connection.cursor.return_value.__enter__.return_value
         assert cursor.execute.call_count == 2
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            # Another initializer's CREATE DATABASE committed between our check and ours.
+            initializer.psycopg.errors.DuplicateDatabase('database "groovemap" already exists'),
+            # Both were in flight at once: what PostgreSQL 19 actually reports to the loser.
+            initializer.psycopg.errors.UniqueViolation('duplicate key value violates unique constraint "pg_database_datname_index"'),
+        ],
+    )
+    def test_a_database_created_by_another_initializer_counts_as_success(self, error: Exception) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        # Missing at the first check, then the CREATE loses the race, then it exists.
+        cursor.fetchone.side_effect = [None, (1,)]
+        cursor.execute.side_effect = [None, error, None]
+        with patch.object(initializer.psycopg, "connect", return_value=connection):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+
+        assert cursor.execute.call_count == 3
+        assert cursor.execute.call_args_list[2].args == (initializer._DATABASE_EXISTS_QUERY, (initializer.POSTGRES_DATABASE,))
+
+    def test_a_unique_violation_without_the_database_is_still_raised(self) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, None]
+        cursor.execute.side_effect = [None, initializer.psycopg.errors.UniqueViolation("something else"), None]
+        with (
+            patch.object(initializer.psycopg, "connect", return_value=connection),
+            pytest.raises(initializer.psycopg.errors.UniqueViolation),
+        ):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+
+    def test_any_other_create_error_is_raised(self) -> None:
+        connection = _mock_connection(None)
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.execute.side_effect = [None, initializer.psycopg.errors.InsufficientPrivilege("permission denied to create database")]
+        with (
+            patch.object(initializer.psycopg, "connect", return_value=connection),
+            pytest.raises(initializer.psycopg.errors.InsufficientPrivilege),
+        ):
+            initializer._ensure_postgres_database({"dbname": "groovemap", "connect_timeout": 10})
+        assert cursor.execute.call_count == 2
+
 
 class TestStoreSpanWrapper:
     @pytest.mark.asyncio
@@ -318,10 +361,121 @@ def test_cli_version_is_local_and_does_not_initialize(capsys: pytest.CaptureFixt
     run.assert_not_called()
 
 
+EXPLICIT_VALUE = "operator-chosen"  # not the built-in default
+
+
+def _target_env(**overrides: str) -> dict[str, str]:
+    return {"POSTGRES_HOST": "db.example", "NEO4J_HOST": "graph.example", **overrides}
+
+
+def _run_cli(argv: list[str], env: dict[str, str], *, pg_secret: str = EXPLICIT_VALUE, graph_secret: str = EXPLICIT_VALUE) -> int:
+    """Run cli() with exactly `env` as the environment and return the exit code, closing any coroutine."""
+    with (
+        patch.dict(initializer.os.environ, env, clear=True),
+        patch.object(initializer, "POSTGRES_PASSWORD", pg_secret),
+        patch.object(initializer, "NEO4J_PASSWORD", graph_secret),
+        patch.object(initializer.asyncio, "run", side_effect=lambda coro: (coro.close(), 0)[1]),
+        pytest.raises(SystemExit) as raised,
+    ):
+        initializer.cli(argv)
+    return int(raised.value.code)
+
+
+def test_cli_without_a_host_refuses_and_names_it(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli([], {}) == 2
+    err = capsys.readouterr().err
+    assert "POSTGRES_HOST" in err
+    assert "NEO4J_HOST" in err
+
+
+def test_cli_without_a_neo4j_host_refuses() -> None:
+    assert _run_cli([], {"POSTGRES_HOST": "db.example"}) == 2
+
+
+def test_cli_default_password_refuses_without_the_override(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli([], _target_env(), pg_secret=initializer.BUILT_IN_PASSWORD) == 2
+    err = capsys.readouterr().err
+    assert "POSTGRES_PASSWORD" in err
+    assert "GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1" in err
+    assert _run_cli([], _target_env(), graph_secret=initializer.BUILT_IN_PASSWORD) == 2
+
+
+def test_cli_default_password_passes_with_the_override() -> None:
+    env = _target_env(GROOVEMAP_ALLOW_DEFAULT_PASSWORDS="1")
+    assert _run_cli([], env, pg_secret=initializer.BUILT_IN_PASSWORD, graph_secret=initializer.BUILT_IN_PASSWORD) == 0
+
+
+def test_cli_explicit_host_and_password_pass() -> None:
+    assert _run_cli([], _target_env()) == 0
+
+
+def test_cli_plan_needs_a_host_but_no_password_override(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli(["--plan"], {}) == 2
+    assert "POSTGRES_HOST" in capsys.readouterr().err
+    assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example"}, pg_secret=initializer.BUILT_IN_PASSWORD) == 0
+
+
+@pytest.mark.parametrize("flag", ["--help", "--version"])
+def test_cli_help_and_version_need_no_environment(flag: str) -> None:
+    with patch.dict(initializer.os.environ, {}, clear=True), pytest.raises(SystemExit) as raised:
+        initializer.cli([flag])
+    assert raised.value.code == 0
+
+
 def test_cli_runs_initializer_and_propagates_status() -> None:
-    with patch.object(initializer.asyncio, "run", return_value=1) as run, pytest.raises(SystemExit) as raised:
+    with (
+        patch.dict(initializer.os.environ, _target_env()),
+        patch.object(initializer, "POSTGRES_PASSWORD", "s3cret"),
+        patch.object(initializer, "NEO4J_PASSWORD", "s3cret"),
+        patch.object(initializer.asyncio, "run", return_value=1) as run,
+        pytest.raises(SystemExit) as raised,
+    ):
         initializer.cli([])
 
     assert raised.value.code == 1
     run.assert_called_once()
     run.call_args.args[0].close()
+
+
+def test_cli_plan_runs_the_plan_and_not_the_initializer() -> None:
+    with (
+        patch.object(initializer, "plan_main", new=MagicMock(return_value="plan")) as plan_main,
+        patch.object(initializer, "main", new=MagicMock(return_value="apply")) as main,
+        patch.object(initializer.asyncio, "run", return_value=3) as run,
+        patch.dict(initializer.os.environ, {"POSTGRES_HOST": "db.example"}),
+        pytest.raises(SystemExit) as raised,
+    ):
+        initializer.cli(["--plan"])
+
+    assert raised.value.code == 3
+    plan_main.assert_called_once_with()
+    main.assert_not_called()
+    run.assert_called_once_with("plan")
+
+
+def test_cli_help_documents_plan_and_its_exit_status(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        initializer.cli(["--help"])
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "--plan" in out
+    assert "exit status 0" in out.lower()
+    assert "3: the plan drops something" in out
+
+
+@pytest.mark.asyncio
+async def test_plan_main_reports_a_connection_failure_with_status_one(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(initializer, "_plan_postgres", AsyncMock(side_effect=OSError("no route"))):
+        assert await initializer.plan_main() == 1
+
+    assert "cannot plan: no route" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("destructive", "expected"), [(None, 0), ("DROP", 3)])
+async def test_plan_main_exits_nonzero_only_when_it_drops(destructive: str | None, expected: int) -> None:
+    from groovemap_schema.plan import PlannedStatement, SchemaPlan
+
+    plan = SchemaPlan(statements=[PlannedStatement("x", "SELECT 1", destructive=destructive)])
+    with patch.object(initializer, "_plan_postgres", AsyncMock(return_value=plan)):
+        assert await initializer.plan_main() == expected

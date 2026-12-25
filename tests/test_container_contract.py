@@ -304,7 +304,7 @@ def test_integration_tier_raises_shared_memory_for_the_hnsw_build() -> None:
     """A parallel HNSW build needs `/dev/shm` at least as large as `maintenance_work_mem`.
 
     The tier raises Docker's 64 MB default only to fit the suite's own modest,
-    test-only `maintenance_work_mem` (see docs/architecture.md, "Building the
+    test-only `maintenance_work_mem` (see docs/architecture/vectors.md, "Building the
     artist HNSW index"), never the ~2 GB ADR 0013 documents for production.
     """
     script = (ROOT / "scripts" / "test-integration.sh").read_text()

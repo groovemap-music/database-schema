@@ -7,7 +7,7 @@ setup:
     just hygiene --fetch
     uv sync --dev --frozen
 
-check: format-check lint typecheck coverage contract-check repository-check install-check license-check secret-scan bump-preview (hygiene "--base" "origin/main")
+check: format-check lint typecheck coverage contract-check repository-check sdist-check install-check license-check secret-scan bump-preview (hygiene "--base" "origin/main")
 
 format:
     uv run ruff format .
@@ -36,6 +36,12 @@ test-integration:
         .
     bash scripts/test-integration.sh
 
+# The Neo4j half of the tier on its own, for a machine without the pgvector image or the network
+# its build needs. Runs the tests marked neo4j_only against the pinned Neo4j image, which must
+# already be present: it starts no PostgreSQL, builds nothing and pulls nothing. Not the merge gate.
+test-integration-neo4j *args:
+    INTEGRATION_STORES=neo4j INTEGRATION_PULL=never bash scripts/test-integration.sh {{args}}
+
 coverage: test
 
 contract-check:
@@ -43,6 +49,11 @@ contract-check:
 
 repository-check:
     uv run python scripts/check-repository.py
+
+# Build the sdist from the working tree and from a copy of the tracked files with decoy local state,
+# in temporary directories, and fail if either ships a file outside pyproject.toml's include list.
+sdist-check:
+    uv run python scripts/check_sdist.py
 
 build:
     uv build --out-dir dist --clear

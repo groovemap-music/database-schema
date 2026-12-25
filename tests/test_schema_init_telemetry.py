@@ -243,7 +243,7 @@ def _spans_by_name(exporter: InMemorySpanExporter) -> dict[str, ReadableSpan]:
     return {span.name: span for span in spans}
 
 
-async def _postgres_schema_opening_a_db_span(_pool: Any) -> int:
+async def _postgres_schema_opening_a_db_span(_pool: Any, **_options: Any) -> int:
     """Stand in for create_postgres_schema, opening the kind of db span the pool opens for free."""
     with db_span("postgresql", "execute"):
         return 0

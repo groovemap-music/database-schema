@@ -6,8 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from groovemap_schema import declared_columns
 from groovemap_schema.postgres import (
     _ACTIVITY_STATEMENTS,
+    _APPLY_TRY_LOCK_QUERY,
+    _APPLY_UNLOCK_QUERY,
     _ARTIST_EMBEDDING_RELEASES_CLEAR_CURRENT_SQL,
     _ARTIST_EMBEDDING_RELEASES_CURRENT_INDEX,
     _ARTIST_EMBEDDING_RELEASES_IS_CURRENT_QUERY,
@@ -22,11 +25,13 @@ from groovemap_schema.postgres import (
     _ARTIST_SIMILARITY_SEQUENCE_GRANT,
     _ARTIST_SIMILARITY_STATEMENTS,
     _ARTIST_SIMILARITY_TABLES_GRANT,
+    _COLUMN_EXISTS_QUERY,
     _EMBEDDINGS_TABLE_GRANT,
     _ENTITY_TABLES,
     _GRAPH_STATEMENTS,
     _HNSW_BUILD_MAINTENANCE_WORK_MEM,
     _IDENTITY_LEDGER_STATEMENTS,
+    _INDEX_EXISTS_QUERY,
     _INSIGHTS_TABLES,
     _IS_SUPERUSER_QUERY,
     _MASTER_SEARCH_STATEMENTS,
@@ -37,6 +42,7 @@ from groovemap_schema.postgres import (
     _RELEASE_SEARCH_STATEMENTS,
     _RESET_MAINTENANCE_WORK_MEM,
     _RETIRED_BTREE_INDEXES,
+    _SCHEMA_VERSION_QUERY,
     _SEEN_LIST_STATEMENTS,
     _SPECIFIC_INDEXES,
     _UNREAD_INDEX_DROPS,
@@ -66,9 +72,35 @@ from groovemap_schema.postgres import (
     retire_artist_embeddings_version,
     retire_artist_similar_artists_version,
 )
+from tests.declared_catalog import VERIFY_AND_RECORD_CALLS, matching_fetchall
 
 
 _PROBED_STATEMENTS = sum(1 for _name, statement in _schema_statements() if _noop_probe(statement) is not None)
+
+
+# The reads of the column comparison after the apply; a test that fails statements leaves these alone.
+_DRIFT_CHECK_QUERIES = {
+    _SCHEMA_VERSION_QUERY,
+    declared_columns._CURRENT_SEARCH_PATH_QUERY,
+    declared_columns._SET_SEARCH_PATH_QUERY,
+    declared_columns.CATALOG_COLUMNS_QUERY,
+    declared_columns.INSTALLED_EXTENSIONS_QUERY,
+}
+
+
+def _fixture_fetchone(cursor: Any) -> tuple[bool]:
+    """Answer the last query the way a lone initializer's session would.
+
+    The schema-init advisory lock is free, so trying it and releasing it both read True; every
+    other probe reads the fixture's closed default, False. Looks the query up at call time, so a
+    test that swaps in its own `execute` still gets the lock.
+    """
+    return (_last_query(cursor) in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY},)
+
+
+def _last_query(cursor: Any) -> str:
+    awaited = cursor.execute.await_args
+    return str(awaited.args[0]) if awaited and awaited.args else ""
 
 
 @pytest.fixture
@@ -83,8 +115,9 @@ def mock_pool() -> MagicMock:
     # Closed by default, like the property graph switch being off: the vector
     # extension and CREATEROLE probes both read a falsy first column, so
     # `_apply_vector_schema` skips its statements unless a test overrides this.
-    mock_cursor.fetchone = AsyncMock(return_value=(False,))
-    mock_cursor.fetchall = AsyncMock(return_value=[])
+    mock_cursor.fetchone = AsyncMock(side_effect=lambda: _fixture_fetchone(mock_cursor))
+    # A healthy database: the catalog read after the apply finds every declared column as declared.
+    mock_cursor.fetchall = AsyncMock(side_effect=lambda: matching_fetchall(_last_query(mock_cursor)))
     mock_conn.__aenter__ = AsyncMock(return_value=mock_conn)
     mock_conn.__aexit__ = AsyncMock(return_value=False)
     # cursor() is synchronous in psycopg (returns an async context manager, not a coroutine)
@@ -377,6 +410,11 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
+            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
+            # (False,) reads as absent, so no count query follows and both drops stay.
+            + 2
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -391,6 +429,10 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
+            # The column comparison finds the declared catalog and records the package version.
+            + VERIFY_AND_RECORD_CALLS
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -403,7 +445,10 @@ class TestCreatePostgresSchema:
         async def flaky(*args: Any, **kwargs: Any) -> None:  # noqa: ARG001
             nonlocal call_count
             call_count += 1
-            bookkeeping = str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS"))
+            bookkeeping = (
+                str(args[0]).lstrip().startswith(("SELECT set_config", "RESET", "SELECT EXISTS", "SELECT to_regclass", "SELECT pg_catalog.pg_"))
+                or args[0] in _DRIFT_CHECK_QUERIES
+            )
             if call_count % 4 == 0 and not bookkeeping:
                 raise Exception("Simulated PostgreSQL error")
 
@@ -428,6 +473,11 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
+            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
+            # (False,) reads as absent, so no count query follows and both drops stay.
+            + 2
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -442,6 +492,11 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
+            # The column comparison still runs after failed statements; the version is not recorded.
+            + VERIFY_AND_RECORD_CALLS
+            - 1
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -482,8 +537,11 @@ class TestCreatePostgresSchema:
             retirement = upper.startswith(("DROP TABLE IF EXISTS ", "DROP INDEX IF EXISTS "))
             # A column storage option: setting the same value again changes nothing.
             statistics_option = "ALTER COLUMN" in upper and " SET (N_DISTINCT = " in upper
+            # The applied-version record is a one-row upsert: a rerun overwrites the same row.
+            version_record = upper.strip().startswith("INSERT INTO PUBLIC.DATABASE_SCHEMA_VERSION") and "ON CONFLICT (SINGLETON) DO UPDATE" in upper
             exempt = (
                 ("ALTER COLUMN" in upper and "TYPE " in upper)
+                or version_record
                 or "CREATE OR REPLACE" in upper
                 or guarded_block
                 or read_only
@@ -503,12 +561,18 @@ class TestCreatePostgresSchema:
 
     @pytest.mark.asyncio
     async def test_all_fail_gracefully(self, mock_pool: MagicMock) -> None:
-        """All statements failing should not raise — schema init is best-effort."""
+        """All statements failing should not raise — schema init is best-effort once it holds the lock."""
         cursor = mock_pool.connection.return_value.__aenter__.return_value.cursor.return_value
-        cursor.execute = AsyncMock(side_effect=Exception("PostgreSQL unavailable"))
+
+        async def fail_all_but_the_lock(stmt: Any, *_: Any, **__: Any) -> None:
+            if stmt not in {_APPLY_TRY_LOCK_QUERY, _APPLY_UNLOCK_QUERY}:
+                raise Exception("PostgreSQL unavailable")
+
+        cursor.execute = AsyncMock(side_effect=fail_all_but_the_lock)
 
         # Must not raise
-        await create_postgres_schema(mock_pool)
+        failures = await create_postgres_schema(mock_pool)
+        assert failures > 0
 
         expected_calls = (
             len(_ENTITY_TABLES) * 6
@@ -526,6 +590,8 @@ class TestCreatePostgresSchema:
             + len(_ARTIST_SIMILARITY_STATEMENTS)
             + len(_GRAPH_STATEMENTS)
             + len(_IDENTITY_LEDGER_STATEMENTS)
+            # The applied-version table.
+            + 1
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -540,6 +606,10 @@ class TestCreatePostgresSchema:
             # index or column statement that could be skipped as a no-op
             + 2
             + _PROBED_STATEMENTS
+            # The schema-init advisory lock: the try (free, so taken at once) and the release
+            + 2
+            # The newest-version read and the search_path read, which fails, so the comparison stops there.
+            + 2
         )
         assert cursor.execute.await_count == expected_calls
 
@@ -1212,7 +1282,7 @@ class TestCrossRepoIndexNameAgreement:
     module. `_artist_embeddings_version_index_create_statement` must reproduce the same
     statement text byte-for-byte given the same inputs -- proof the two repositories agree
     in practice, not merely by design, without this module reimplementing the slug-and-digest
-    derivation itself (see the module comment above `_valid_index_name` in postgres.py).
+    derivation itself (see the module comment above `_valid_index_name` in `groovemap_schema/pg/embedding_indexes.py`).
     """
 
     @pytest.mark.parametrize(
@@ -1413,7 +1483,7 @@ class TestBuildArtistEmbeddingsVersionIndex:
 class TestRetireArtistEmbeddingsVersion:
     """`retire_artist_embeddings_version` is the cleanup half of the per-`model_version`
     flow: drop the superseded index, then delete its rows -- see the module comment above
-    `build_artist_embeddings_version_index` in postgres.py for why the index is dropped
+    `build_artist_embeddings_version_index` in `groovemap_schema/pg/embedding_indexes.py` for why the index is dropped
     first.
     """
 
@@ -1518,6 +1588,21 @@ class TestNoopProbeScansEveryStatement:
             assert len(re.findall(r"\bADD\s+COLUMN\b|\bCREATE\b", text, re.IGNORECASE)) == 1, name
             assert not re.search(r"\bDROP\b|\bRENAME\b|\bDO\s+\$", text, re.IGNORECASE), name
             assert text.count(";") <= 1, name
+
+    def test_every_statement_is_plain_text(self) -> None:
+        """The probe reads only strings: a `psycopg.sql` composition is never skipped, so it locks on every run."""
+        composed = [name for name, statement in _schema_statements() if not isinstance(statement, str)]
+        assert composed == []
+
+    def test_every_discogs_entity_index_and_column_is_probed(self) -> None:
+        """gm-database-schema-3o3j: a re-run must be able to skip each of these and take no lock on the table."""
+        statements = dict(_schema_statements())
+        for table in ("artists", "labels", "masters", "releases"):
+            for index in (f"idx_{table}_updated_at", f"idx_{table}_gm_item_id"):
+                assert _noop_probe(statements[index]) == (_INDEX_EXISTS_QUERY, (f"public.{index}",)), index
+            for column in ("gm_item_id", "dump_version"):
+                probe = _noop_probe(statements[f"{table} add {column} column"])
+                assert probe == (_COLUMN_EXISTS_QUERY, (f"public.{table}", column)), column
 
     def test_multi_clause_alter_is_never_probed(self) -> None:
         assert _noop_probe("ALTER TABLE t ADD COLUMN IF NOT EXISTS a INT, ADD COLUMN IF NOT EXISTS b INT") is None

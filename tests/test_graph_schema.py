@@ -21,6 +21,7 @@ from groovemap_schema.postgres import (
     _PATH_RELATIONS,
     _PATH_RELATIONSHIP_TYPES,
     _REVOKE_DEFINER_EXECUTE_STATEMENT,
+    _SCHEMA_VERSION_STATEMENT,
     _TEXT_KEY_RETYPES,
     _UNREAD_INDEX_DROPS,
     _VERTEX_KIND_NAMES,
@@ -329,13 +330,14 @@ class TestGraphSchemaStatement:
         """A view can only be created once the table it reads exists.
 
         Only the Identity Ledger's statements follow them, because its views
-        read `graph.derived_from`.
+        read `graph.derived_from`, then the version table, which nothing reads.
         """
         names = [name for name, _statement in _schema_statements()]
         graph_names = [name for name, _statement in _GRAPH_STATEMENTS]
         ledger_names = [name for name, _statement in _IDENTITY_LEDGER_STATEMENTS]
-        # The EXECUTE sweep is the one statement after the ledger, and it is last.
-        assert names[-len(graph_names) - len(ledger_names) - 1 :] == [*graph_names, *ledger_names, _REVOKE_DEFINER_EXECUTE_STATEMENT[0]]
+        tail = [*graph_names, *ledger_names, _SCHEMA_VERSION_STATEMENT[0], _REVOKE_DEFINER_EXECUTE_STATEMENT[0]]
+        # The EXECUTE sweep is last.
+        assert names[-len(tail) :] == tail
 
     def test_only_a_guarded_migration_drops_anything(self) -> None:
         """A relation is dropped only by the statement replacing it, and only if it is still there."""
@@ -727,7 +729,7 @@ class TestFreeTextKeys:
 
     # Discogs states these as free text: the credit name and role, and a company's
     # `name:` fallback identity. Every other text key is a numeric id or a closed
-    # vocabulary, which is what docs/architecture.md records for each.
+    # vocabulary, which is what docs/architecture/graph.md records for each.
     FREE_TEXT_COLUMNS: ClassVar[dict[str, tuple[str, ...]]] = {
         "person": ("name",),
         "company": ("company_id",),

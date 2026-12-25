@@ -403,8 +403,19 @@ wheels = [
 ]
 
 [[package]]
+name = "groovemap-commitizen-rule"
+version = "0.1.0"
+source = { editable = "tools/commitizen-rule" }
+dependencies = [
+    { name = "commitizen" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "commitizen", specifier = ">=4.19.2" }]
+
+[[package]]
 name = "groovemap-database-schema"
-version = "0.17.0"
+version = "0.18.0"
 source = { editable = "." }
 dependencies = [
     { name = "groovemap-runtime", extra = ["neo4j", "otel", "postgres"] },
@@ -417,6 +428,7 @@ dev = [
     { name = "build" },
     { name = "commitizen" },
     { name = "cyclonedx-bom" },
+    { name = "groovemap-commitizen-rule" },
     { name = "mypy" },
     { name = "pip-audit" },
     { name = "pip-licenses" },
@@ -440,6 +452,7 @@ dev = [
     { name = "build", specifier = ">=1.6.1" },
     { name = "commitizen", specifier = ">=4.19.2" },
     { name = "cyclonedx-bom", specifier = ">=7.5.0" },
+    { name = "groovemap-commitizen-rule", editable = "tools/commitizen-rule" },
     { name = "mypy", specifier = ">=2.4.0" },
     { name = "pip-audit", specifier = ">=2.10.1" },
     { name = "pip-licenses", specifier = ">=5.5.5" },
