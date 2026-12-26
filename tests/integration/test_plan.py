@@ -107,6 +107,22 @@ async def test_up_to_date_database_lists_nothing(database: str) -> None:
     assert plan.drops == []
 
 
+async def test_trigram_blocks_without_pg_trgm_are_not_listed(database: str) -> None:
+    # A preprovisioned run never creates pg_trgm, so on a database without it the trigram blocks'
+    # guard skips the index. The apply path can skip a block whose index exists
+    # (gm-database-schema-zi7z); the plan must still ask the guard, not list an index it won't build.
+    await _run(database, _schema_statements())
+    async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:
+        await connection.execute("DROP EXTENSION pg_trgm CASCADE")
+    async with await psycopg.AsyncConnection.connect(**_params(database)) as connection:
+        await connection.set_read_only(True)
+        async with connection.cursor() as cursor:
+            plan = await plan_postgres_schema(cursor, preprovisioned=True)
+        await connection.rollback()
+    listed = {item.name for item in plan.statements}
+    assert not listed & {"graph.genre_name_trgm index", "graph.style_name_trgm index"}
+
+
 async def test_previous_release_lists_the_drops(database: str) -> None:
     await _run(database, _schema_statements())
     async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:

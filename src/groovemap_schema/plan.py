@@ -115,12 +115,21 @@ def destructive_keyword(statement: str) -> str | None:
     return None
 
 
+_DO_BLOCK_RE = re.compile(r"^\s*DO\b", re.IGNORECASE)
+
+
 def _would_send_probe(statement: str) -> tuple[str, tuple[str, ...], bool] | None:
     """Return (query, params, send_when) for a statement with a catalog probe, or None.
 
     `send_when` is the probe's answer on which the statement would be sent: False for the
     `IF NOT EXISTS` forms (sent while the object is absent), True for `DROP ... IF EXISTS`.
+
+    A `DO` block has none here, even one the apply path can skip (the trigram index block): it runs
+    as a guarded block, which also asks its own guard, so a block whose guard finds nothing to do
+    (no `pg_trgm`) is not listed as creating an index it would not create.
     """
+    if _DO_BLOCK_RE.match(statement):
+        return None
     if (noop := _noop_probe(statement)) is not None:
         return noop[0], noop[1], False
     if match := _CREATE_TABLE_RE.match(statement):
@@ -283,7 +292,7 @@ async def plan_postgres_schema(
             reason = "present, would be dropped" if send_when else "missing, would be created"
             if answer is None:
                 reason = "could not be probed, would be sent"
-        elif text.lstrip().upper().startswith("DO"):
+        elif _DO_BLOCK_RE.match(text):
             outcome, stopped_at = await _run_guarded_block(cursor, text)
             if outcome is None:
                 plan.already_present += 1

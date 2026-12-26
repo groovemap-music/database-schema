@@ -19,7 +19,7 @@ from groovemap_schema.plan import (
     plan_postgres_schema,
     render_plan,
 )
-from groovemap_schema.postgres import _schema_statements
+from groovemap_schema.postgres import _noop_probe, _schema_statements
 
 
 @pytest.mark.parametrize(
@@ -75,6 +75,24 @@ def test_probe_says_when_a_statement_is_sent(statement: str, send_when: bool) ->
 )
 def test_statements_without_a_probe_have_none(statement: str) -> None:
     assert _would_send_probe(statement) is None
+
+
+def test_the_trigram_block_is_planned_as_a_guarded_block() -> None:
+    # The apply path skips the block when its index exists (gm-database-schema-zi7z), but the plan
+    # must run it under its own guard: without pg_trgm the block creates nothing, so it is not listed.
+    statements = dict(_schema_statements())
+    block = statements["graph.genre_name_trgm index"]
+    assert _noop_probe(block) is not None
+    assert _would_send_probe(block) is None
+
+
+@pytest.mark.asyncio
+async def test_a_trigram_block_whose_guard_finds_nothing_is_not_listed() -> None:
+    statements = [("graph.genre_name_trgm index", dict(_schema_statements())["graph.genre_name_trgm index"])]
+    plan = await plan_postgres_schema(_cursor(), statements=statements)
+    # The mock cursor runs the block without error, as the server does when pg_trgm is absent.
+    assert plan.statements == []
+    assert plan.already_present == 1
 
 
 def test_the_plan_reads_the_statements_the_initializer_sends() -> None:
