@@ -1,22 +1,25 @@
 # Runtime configuration
 
 The `database-schema` image is a one-shot initializer. It exits successfully only after
-the PostgreSQL database exists and both the PostgreSQL and Neo4j schemas have been
-applied. The deployment stack waits for that successful exit before starting dependent
+the PostgreSQL database exists, both the PostgreSQL and Neo4j schemas have been
+applied, and every declared PostgreSQL table column matches the catalog (see
+[declared columns](architecture/initializer.md#declared-columns-and-the-applied-version)). The deployment stack waits for that successful exit before starting dependent
 services.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `POSTGRES_HOST` | `localhost` | PostgreSQL hostname, optionally with an embedded port |
+| `POSTGRES_HOST` | required | PostgreSQL hostname, optionally with an embedded port. The command refuses to start without it (also for `--plan`) |
 | `POSTGRES_PORT` | `5432` | PostgreSQL port when it is not embedded in the host |
 | `POSTGRES_DATABASE` | `groovemap` | Database to create and initialize |
 | `POSTGRES_USERNAME` | `groovemap` | PostgreSQL user |
-| `POSTGRES_PASSWORD` | `groovemap` | PostgreSQL password |
+| `POSTGRES_PASSWORD` | required | PostgreSQL password. The built-in `groovemap` is refused unless `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` is enabled. `--plan` does not check it |
+| `POSTGRES_ALLOW_RETIRED_DROP` | `false` | `true` lets the initializer drop a retired table (`queue_metrics`, `service_health_metrics`) that still holds rows; otherwise it refuses, logs the row count and exits nonzero. Back the table up first |
 | `POSTGRES_PREPROVISIONED` | `false` | `true` selects pre-provisioned mode: verify an operator-provisioned database instead of creating one (see [Pre-provisioned PostgreSQL](#pre-provisioned-postgresql)) |
-| `NEO4J_HOST` | `localhost` | Neo4j hostname or full connection URI |
+| `NEO4J_HOST` | required | Neo4j hostname or full connection URI. A run refuses to start without it |
 | `NEO4J_PORT` | `7687` | Bolt port when the host is not a full URI |
 | `NEO4J_USERNAME` | `neo4j` | Neo4j user |
-| `NEO4J_PASSWORD` | `groovemap` | Neo4j password |
+| `NEO4J_PASSWORD` | required | Neo4j password. The built-in `groovemap` is refused unless `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` is enabled |
+| `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` | `false` | `1` (also `true`, `yes`, `on`) accepts the built-in `groovemap` passwords. For a throwaway local development database only |
 | `NEO4J_TLS_ENABLED` | `false` | Enable encrypted Bolt transport |
 | `NEO4J_TLS_VERIFY` | `true` | Verify the Neo4j server certificate when TLS is enabled |
 | `LOG_LEVEL` | `INFO` | Structured-log level |
@@ -97,7 +100,7 @@ instead of step 2's `OWNER`.
 
 PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18. The required
 integration tier runs PostgreSQL 19.0 with pgvector 0.8.7; no tier runs PostgreSQL 18 (see
-[integration tiers](architecture.md#integration-tiers)).
+[integration tiers](architecture/integration-tiers.md#integration-tiers)).
 
 ### Connection budget
 
@@ -136,7 +139,7 @@ relation it touches and supersede whatever it wrote the first time either one ru
 fill and a loader disagree, the loader is right. Nothing in this image calls it, and no
 environment variable enables it — it exists only for an operator to invoke by hand before the
 loaders have run, so a `catalog-api` read rewrite is not blocked on the dual-write. See
-[the bootstrap fill](architecture.md#the-bootstrap-fill) for the fill order, the emptying and
+[the bootstrap fill](architecture/graph-bootstrap.md#the-bootstrap-fill) for the fill order, the emptying and
 refilling behavior, and its one known divergence from the loaders.
 
 ## Image and operational behavior
@@ -145,7 +148,9 @@ The published image is `ghcr.io/groovemap-music/database-schema`. It runs as num
 group `1000:1000`, declares `/logs` as its volume, and launches `database-schema` directly as
 its entrypoint. It exposes no port and defines no Docker health check: completion status is the
 only health signal. A zero exit means database creation (when needed) and both schema families
-succeeded; any connection, connectivity, or statement failure produces a nonzero exit.
+succeeded, and that the PostgreSQL catalog has every declared column as declared; any connection,
+connectivity, or statement failure, or a column whose type, nullability or default differs, produces
+a nonzero exit. A clean apply records the package version in `public.database_schema_version`.
 
 Image builds accept an exact 40-character lowercase Git commit as `VCS_REF` and refuse modified
 tracked source. The resulting OCI labels record that revision, the package version, the source
@@ -179,7 +184,7 @@ shutdown force-flushes the tracer provider and then the meter provider.
 | `groovemap.runtime.event_loop.lag` | histogram, seconds | none | the event-loop monitor, sampled once a second |
 | `process.*` and `cpython.gc.*` | observable counters and gauges | see the runtime contract | the runtime's process view, installed by `setup_telemetry` |
 
-`db.client.operation.duration` and `db.client.operation.duration`, `db.client.connection.wait_time` and `groovemap.schema_init.duration`
+`db.client.operation.duration`, `db.client.connection.wait_time` and `groovemap.schema_init.duration`
 use the runtime's seconds-scale bucket boundaries, 0.1 ms to 60 s. A longer observation, such as the
 session around a long index build or migration, is counted in the `+Inf` bucket; the histogram's count
 and sum stay exact.

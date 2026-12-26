@@ -96,8 +96,8 @@ class TestTheTriggers:
             re.search(r"CREATE TRIGGER release_search_capture_(\w+)", line).group(1) for line in _TRIGGERS.splitlines() if "CREATE TRIGGER" in line
         ] == [*_RELEASE_SEARCH_TRIGGERS, "update_media"]
         assert _RELEASE_SEARCH.triggers == (*_RELEASE_SEARCH_TRIGGERS, "update_media")
-        assert ") = 5 THEN\n        RETURN;" in _TRIGGERS
-        assert "'release_search_capture_update_media'" in _TRIGGERS.split("THEN", 1)[0]
+        assert "IF stale IS NULL THEN\n        RETURN;" in _TRIGGERS
+        assert "('release_search_capture_update_media', 'gm-trigger:" in _TRIGGERS.split("IF stale IS NULL", 1)[0]
         assert _TRIGGERS.index("RETURN;") < _TRIGGERS.index("DROP TRIGGER")
 
     def test_capture_functions_run_as_their_owner_with_a_pinned_search_path(self) -> None:

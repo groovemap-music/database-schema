@@ -1,0 +1,1095 @@
+{
+  "comment": "Generated from a clean apply; do not edit. See groovemap_schema/declared_columns.py for how to regenerate it.",
+  "relations": {
+    "activity.consent_grants": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "purpose": {"type": "text", "not_null": true, "default": null},
+        "granted_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "revoked_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      }
+    },
+    "activity.erasures": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "subject_id": {"type": "uuid", "not_null": true, "default": null},
+        "requested_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "events_deleted": {"type": "bigint", "not_null": false, "default": null},
+        "impressions_deleted": {"type": "bigint", "not_null": false, "default": null},
+        "model_versions_before": {"type": "text[]", "not_null": false, "default": null},
+        "notes": {"type": "jsonb", "not_null": false, "default": null},
+        "idempotency_keys_deleted": {"type": "bigint", "not_null": false, "default": null}
+      }
+    },
+    "activity.event_idempotency": {
+      "columns": {
+        "subject_id": {"type": "uuid", "not_null": true, "default": null},
+        "idempotency_key": {"type": "text", "not_null": true, "default": null},
+        "event_id": {"type": "uuid", "not_null": true, "default": null},
+        "occurred_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "activity.events": {
+      "columns": {
+        "event_id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "event_type": {"type": "text", "not_null": true, "default": null},
+        "schema_version": {"type": "smallint", "not_null": true, "default": null},
+        "subject_id": {"type": "uuid", "not_null": true, "default": null},
+        "session_id": {"type": "uuid", "not_null": false, "default": null},
+        "occurred_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "producer": {"type": "text", "not_null": true, "default": null},
+        "consent_purposes": {"type": "text[]", "not_null": true, "default": null},
+        "model_version": {"type": "text", "not_null": false, "default": null},
+        "feature_version": {"type": "text", "not_null": false, "default": null},
+        "idempotency_key": {"type": "text", "not_null": true, "default": null},
+        "payload": {"type": "jsonb", "not_null": true, "default": "'{}'::jsonb"}
+      }
+    },
+    "activity.impressions": {
+      "columns": {
+        "impression_id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "subject_id": {"type": "uuid", "not_null": true, "default": null},
+        "surface": {"type": "text", "not_null": true, "default": null},
+        "policy_id": {"type": "text", "not_null": true, "default": null},
+        "candidate_set_id": {"type": "uuid", "not_null": true, "default": null},
+        "position": {"type": "integer", "not_null": true, "default": null},
+        "item_id": {"type": "uuid", "not_null": true, "default": null},
+        "score": {"type": "real", "not_null": false, "default": null},
+        "propensity": {"type": "real", "not_null": false, "default": null},
+        "request_id": {"type": "uuid", "not_null": false, "default": null},
+        "occurred_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "consent_purposes": {"type": "text[]", "not_null": true, "default": null}
+      }
+    },
+    "activity.user_subjects": {
+      "columns": {
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "subject_id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "graph.alias_of": {
+      "columns": {
+        "alias_artist_id": {"type": "text", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.artist_degree": {
+      "columns": {
+        "artist_id": {"type": "text", "not_null": true, "default": null},
+        "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "graph.artist_genre": {
+      "columns": {
+        "artist_id": {"type": "text", "not_null": true, "default": null},
+        "genre_name": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "graph.artist_member_of": {
+      "columns": {
+        "member_artist_id": {"type": "text", "not_null": true, "default": null},
+        "group_artist_id": {"type": "text", "not_null": true, "default": null},
+        "source": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.by_artist": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.company": {
+      "columns": {
+        "company_id": {"type": "text", "not_null": true, "default": null},
+        "name": {"type": "text", "not_null": false, "default": null},
+        "discogs_label_id": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "graph.credited_on": {
+      "columns": {
+        "person_name": {"type": "text", "not_null": true, "default": null},
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "role": {"type": "text", "not_null": true, "default": null},
+        "role_category": {"type": "text", "not_null": false, "default": "graph.credit_role_category(role)", "generated": "stored"}
+      }
+    },
+    "graph.credited_to": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "company_id": {"type": "text", "not_null": true, "default": null},
+        "role": {"type": "text", "not_null": true, "default": null},
+        "role_category": {"type": "text", "not_null": true, "default": "'other'::text"},
+        "source": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.derived_from": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "master_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.genre": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.genre_stats": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "artist_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "label_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "style_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "first_year": {"type": "integer", "not_null": false, "default": null}
+      }
+    },
+    "graph.in_genre": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "genre_name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.in_style": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "style_name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.issued_on": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "medium_id": {"type": "text", "not_null": true, "default": null},
+        "source": {"type": "text", "not_null": true, "default": null},
+        "qty": {"type": "bigint", "not_null": true, "default": "1"}
+      }
+    },
+    "graph.label_genre": {
+      "columns": {
+        "label_id": {"type": "text", "not_null": true, "default": null},
+        "genre_name": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "graph.label_stats": {
+      "columns": {
+        "label_id": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "artist_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "genre_count": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "graph.master_by_artist": {
+      "columns": {
+        "master_id": {"type": "text", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.master_in_genre": {
+      "columns": {
+        "master_id": {"type": "text", "not_null": true, "default": null},
+        "genre_name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.master_in_style": {
+      "columns": {
+        "master_id": {"type": "text", "not_null": true, "default": null},
+        "style_name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.media_family": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.medium": {
+      "columns": {
+        "medium_id": {"type": "text", "not_null": true, "default": null},
+        "family": {"type": "text", "not_null": false, "default": null},
+        "label": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "graph.member_of": {
+      "columns": {
+        "member_artist_id": {"type": "text", "not_null": true, "default": null},
+        "group_artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.on_label": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "label_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.person": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.release_degree_base": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "graph.same_as": {
+      "columns": {
+        "person_name": {"type": "text", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.style": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.style_stats": {
+      "columns": {
+        "name": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "artist_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "label_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "genre_count": {"type": "bigint", "not_null": true, "default": "0"},
+        "first_year": {"type": "integer", "not_null": false, "default": null}
+      }
+    },
+    "graph.track_by_artist": {
+      "columns": {
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "track_ordinal": {"type": "bigint", "not_null": true, "default": null},
+        "sub_track_ordinal": {"type": "bigint", "not_null": true, "default": null},
+        "track_position": {"type": "text", "not_null": false, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "graph.track_credited_on": {
+      "columns": {
+        "person_name": {"type": "text", "not_null": true, "default": null},
+        "release_id": {"type": "text", "not_null": true, "default": null},
+        "track_ordinal": {"type": "bigint", "not_null": true, "default": null},
+        "sub_track_ordinal": {"type": "bigint", "not_null": true, "default": null},
+        "track_position": {"type": "text", "not_null": false, "default": null},
+        "role": {"type": "text", "not_null": true, "default": null},
+        "role_category": {"type": "text", "not_null": false, "default": "graph.credit_role_category(role)", "generated": "stored"}
+      }
+    },
+    "graph.vertex_degree": {
+      "columns": {
+        "kind": {"type": "\"char\"", "not_null": true, "default": null},
+        "key": {"type": "text", "not_null": true, "default": null},
+        "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      }
+    },
+    "insights.activity_summary": {
+      "columns": {
+        "summary_date": {"type": "date", "not_null": true, "default": null},
+        "dimension": {"type": "text", "not_null": true, "default": null},
+        "dimension_key": {"type": "text", "not_null": true, "default": null},
+        "record_count": {"type": "bigint", "not_null": true, "default": null},
+        "subject_count": {"type": "bigint", "not_null": true, "default": null},
+        "candidate_set_count": {"type": "bigint", "not_null": false, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.artist_centrality": {
+      "columns": {
+        "rank": {"type": "integer", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null},
+        "artist_name": {"type": "text", "not_null": true, "default": null},
+        "edge_count": {"type": "bigint", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.community_counts": {
+      "columns": {
+        "release_id": {"type": "bigint", "not_null": true, "default": null},
+        "have_count": {"type": "integer", "not_null": true, "default": "0"},
+        "want_count": {"type": "integer", "not_null": true, "default": "0"},
+        "fetched_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.computation_log": {
+      "columns": {
+        "id": {"type": "bigint", "not_null": true, "default": null, "identity": "always"},
+        "insight_type": {"type": "text", "not_null": true, "default": null},
+        "status": {"type": "text", "not_null": true, "default": "'running'::text"},
+        "started_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "rows_affected": {"type": "bigint", "not_null": false, "default": null},
+        "error_message": {"type": "text", "not_null": false, "default": null},
+        "duration_ms": {"type": "bigint", "not_null": false, "default": null}
+      }
+    },
+    "insights.data_completeness": {
+      "columns": {
+        "entity_type": {"type": "text", "not_null": true, "default": null},
+        "total_count": {"type": "bigint", "not_null": true, "default": null},
+        "with_image": {"type": "bigint", "not_null": true, "default": "0"},
+        "with_year": {"type": "bigint", "not_null": true, "default": "0"},
+        "with_country": {"type": "bigint", "not_null": true, "default": "0"},
+        "with_genre": {"type": "bigint", "not_null": true, "default": "0"},
+        "completeness_pct": {"type": "numeric(5,2)", "not_null": false, "default": "0"},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.genre_atlas_sectors": {
+      "columns": {
+        "month": {"type": "date", "not_null": true, "default": null},
+        "genre": {"type": "text", "not_null": true, "default": null},
+        "ring_order": {"type": "integer", "not_null": true, "default": null},
+        "sector_start": {"type": "double precision", "not_null": true, "default": null},
+        "sector_end": {"type": "double precision", "not_null": true, "default": null},
+        "x": {"type": "double precision", "not_null": true, "default": null},
+        "y": {"type": "double precision", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.genre_trends": {
+      "columns": {
+        "genre": {"type": "text", "not_null": true, "default": null},
+        "decade": {"type": "integer", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.genre_year_counts": {
+      "columns": {
+        "genre": {"type": "text", "not_null": true, "default": null},
+        "year": {"type": "integer", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.label_longevity": {
+      "columns": {
+        "rank": {"type": "integer", "not_null": true, "default": null},
+        "label_id": {"type": "text", "not_null": true, "default": null},
+        "label_name": {"type": "text", "not_null": true, "default": null},
+        "first_year": {"type": "integer", "not_null": true, "default": null},
+        "last_year": {"type": "integer", "not_null": false, "default": null},
+        "years_active": {"type": "integer", "not_null": true, "default": null},
+        "total_releases": {"type": "bigint", "not_null": true, "default": null},
+        "peak_decade": {"type": "integer", "not_null": false, "default": null},
+        "still_active": {"type": "boolean", "not_null": true, "default": "false"},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "is_placeholder": {"type": "boolean", "not_null": true, "default": "false"}
+      }
+    },
+    "insights.monthly_anniversaries": {
+      "columns": {
+        "master_id": {"type": "text", "not_null": true, "default": null},
+        "title": {"type": "text", "not_null": true, "default": null},
+        "artist_name": {"type": "text", "not_null": false, "default": null},
+        "release_year": {"type": "integer", "not_null": true, "default": null},
+        "anniversary": {"type": "integer", "not_null": true, "default": null},
+        "computed_month": {"type": "integer", "not_null": true, "default": null},
+        "computed_year": {"type": "integer", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.release_rarity": {
+      "columns": {
+        "release_id": {"type": "bigint", "not_null": true, "default": null},
+        "title": {"type": "text", "not_null": false, "default": null},
+        "artist_name": {"type": "text", "not_null": false, "default": null},
+        "year": {"type": "integer", "not_null": false, "default": null},
+        "rarity_score": {"type": "real", "not_null": true, "default": null},
+        "tier": {"type": "text", "not_null": true, "default": null},
+        "hidden_gem_score": {"type": "real", "not_null": false, "default": null},
+        "pressing_scarcity": {"type": "real", "not_null": false, "default": null},
+        "label_catalog": {"type": "real", "not_null": false, "default": null},
+        "format_rarity": {"type": "real", "not_null": false, "default": null},
+        "temporal_scarcity": {"type": "real", "not_null": false, "default": null},
+        "graph_isolation": {"type": "real", "not_null": false, "default": null},
+        "collection_prevalence": {"type": "real", "not_null": false, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "media_families": {"type": "jsonb", "not_null": false, "default": null},
+        "family_signals": {"type": "jsonb", "not_null": false, "default": null},
+        "medium_rarity": {"type": "real", "not_null": false, "default": null},
+        "label_ids": {"type": "bigint[]", "not_null": false, "default": null},
+        "artist_ids": {"type": "bigint[]", "not_null": false, "default": null}
+      }
+    },
+    "insights.style_atlas_layout": {
+      "columns": {
+        "month": {"type": "date", "not_null": true, "default": null},
+        "node_kind": {"type": "text", "not_null": true, "default": null},
+        "style": {"type": "text", "not_null": true, "default": null},
+        "genre": {"type": "text", "not_null": true, "default": null},
+        "x": {"type": "double precision", "not_null": true, "default": null},
+        "y": {"type": "double precision", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.style_cotags": {
+      "columns": {
+        "style": {"type": "text", "not_null": true, "default": null},
+        "other": {"type": "text", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": null},
+        "rank": {"type": "integer", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.style_landmark_masters": {
+      "columns": {
+        "style": {"type": "text", "not_null": true, "default": null},
+        "master_id": {"type": "text", "not_null": true, "default": null},
+        "title": {"type": "text", "not_null": true, "default": null},
+        "year": {"type": "integer", "not_null": false, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": null},
+        "rank": {"type": "integer", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.style_parents": {
+      "columns": {
+        "style": {"type": "text", "not_null": true, "default": null},
+        "genre": {"type": "text", "not_null": true, "default": null},
+        "share": {"type": "double precision", "not_null": true, "default": null},
+        "is_dominant": {"type": "boolean", "not_null": true, "default": "false"},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "insights.style_year_counts": {
+      "columns": {
+        "style": {"type": "text", "not_null": true, "default": null},
+        "year": {"type": "integer", "not_null": true, "default": null},
+        "release_count": {"type": "bigint", "not_null": true, "default": null},
+        "master_count": {"type": "bigint", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "loader_seen.discogs_artists": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.discogs_labels": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.discogs_masters": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.discogs_releases": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.lists": {
+      "columns": {
+        "loader": {"type": "text", "not_null": true, "default": null},
+        "data_type": {"type": "text", "not_null": true, "default": null},
+        "opened_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "loader_seen.musicbrainz_artists": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_external_links": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_labels": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_relationships": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_release_groups": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_releases": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "musicbrainz.artists": {
+      "columns": {
+        "mbid": {"type": "uuid", "not_null": true, "default": null},
+        "name": {"type": "text", "not_null": true, "default": null},
+        "sort_name": {"type": "text", "not_null": false, "default": null},
+        "type": {"type": "text", "not_null": false, "default": null},
+        "gender": {"type": "text", "not_null": false, "default": null},
+        "begin_date": {"type": "text", "not_null": false, "default": null},
+        "end_date": {"type": "text", "not_null": false, "default": null},
+        "ended": {"type": "boolean", "not_null": false, "default": "false"},
+        "area": {"type": "text", "not_null": false, "default": null},
+        "begin_area": {"type": "text", "not_null": false, "default": null},
+        "end_area": {"type": "text", "not_null": false, "default": null},
+        "disambiguation": {"type": "text", "not_null": false, "default": null},
+        "discogs_artist_id": {"type": "bigint", "not_null": false, "default": null},
+        "aliases": {"type": "jsonb", "not_null": false, "default": null},
+        "tags": {"type": "jsonb", "not_null": false, "default": null},
+        "data": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "musicbrainz.external_links": {
+      "columns": {
+        "id": {"type": "bigint", "not_null": true, "default": null, "identity": "always"},
+        "mbid": {"type": "uuid", "not_null": true, "default": null},
+        "entity_type": {"type": "text", "not_null": true, "default": null},
+        "service_name": {"type": "text", "not_null": true, "default": null},
+        "url": {"type": "text", "not_null": true, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "musicbrainz.labels": {
+      "columns": {
+        "mbid": {"type": "uuid", "not_null": true, "default": null},
+        "name": {"type": "text", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": false, "default": null},
+        "label_code": {"type": "integer", "not_null": false, "default": null},
+        "begin_date": {"type": "text", "not_null": false, "default": null},
+        "end_date": {"type": "text", "not_null": false, "default": null},
+        "ended": {"type": "boolean", "not_null": false, "default": "false"},
+        "area": {"type": "text", "not_null": false, "default": null},
+        "disambiguation": {"type": "text", "not_null": false, "default": null},
+        "discogs_label_id": {"type": "bigint", "not_null": false, "default": null},
+        "data": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "musicbrainz.relationships": {
+      "columns": {
+        "id": {"type": "bigint", "not_null": true, "default": null, "identity": "always"},
+        "source_mbid": {"type": "uuid", "not_null": true, "default": null},
+        "target_mbid": {"type": "uuid", "not_null": true, "default": null},
+        "source_entity_type": {"type": "text", "not_null": true, "default": null},
+        "target_entity_type": {"type": "text", "not_null": true, "default": null},
+        "relationship_type": {"type": "text", "not_null": true, "default": null},
+        "begin_date": {"type": "text", "not_null": false, "default": null},
+        "end_date": {"type": "text", "not_null": false, "default": null},
+        "ended": {"type": "boolean", "not_null": false, "default": "false"},
+        "attributes": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "musicbrainz.release_groups": {
+      "columns": {
+        "mbid": {"type": "uuid", "not_null": true, "default": null},
+        "name": {"type": "text", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": false, "default": null},
+        "secondary_types": {"type": "jsonb", "not_null": false, "default": null},
+        "first_release_date": {"type": "text", "not_null": false, "default": null},
+        "disambiguation": {"type": "text", "not_null": false, "default": null},
+        "discogs_master_id": {"type": "bigint", "not_null": false, "default": null},
+        "data": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "musicbrainz.releases": {
+      "columns": {
+        "mbid": {"type": "uuid", "not_null": true, "default": null},
+        "name": {"type": "text", "not_null": true, "default": null},
+        "barcode": {"type": "text", "not_null": false, "default": null},
+        "status": {"type": "text", "not_null": false, "default": null},
+        "release_group_mbid": {"type": "uuid", "not_null": false, "default": null},
+        "discogs_release_id": {"type": "bigint", "not_null": false, "default": null},
+        "data": {"type": "jsonb", "not_null": false, "default": null},
+        "media": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "public.admin_audit_log": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "admin_id": {"type": "uuid", "not_null": true, "default": null},
+        "action": {"type": "character varying(100)", "not_null": true, "default": null},
+        "target": {"type": "character varying(255)", "not_null": false, "default": null},
+        "details": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.app_config": {
+      "columns": {
+        "key": {"type": "character varying(255)", "not_null": true, "default": null},
+        "value": {"type": "text", "not_null": true, "default": null},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.app_tokens": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "name": {"type": "character varying(255)", "not_null": true, "default": null},
+        "scope": {"type": "text[]", "not_null": true, "default": null},
+        "token_hash": {"type": "character varying(64)", "not_null": true, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "last_used_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "revoked_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      }
+    },
+    "public.artifacts": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "item_id": {"type": "uuid", "not_null": true, "default": null},
+        "created_by": {"type": "uuid", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.artist_embedding_releases": {
+      "columns": {
+        "release_id": {"type": "integer", "not_null": true, "default": null, "identity": "always"},
+        "model_version": {"type": "text", "not_null": true, "default": null},
+        "source_dump_id": {"type": "text", "not_null": true, "default": null},
+        "source_dump_date": {"type": "date", "not_null": true, "default": null},
+        "k": {"type": "smallint", "not_null": true, "default": null},
+        "artists": {"type": "bigint", "not_null": true, "default": "0"},
+        "published_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "is_current": {"type": "boolean", "not_null": true, "default": "false"}
+      }
+    },
+    "public.artist_embeddings": {
+      "requires_extension": "vector",
+      "columns": {
+        "artist_id": {"type": "text", "not_null": true, "default": null},
+        "model_version": {"type": "text", "not_null": true, "default": null},
+        "embedding": {"type": "halfvec(128)", "not_null": true, "default": null},
+        "source_dump_id": {"type": "text", "not_null": true, "default": null},
+        "source_dump_date": {"type": "date", "not_null": true, "default": null},
+        "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.artist_similar_artists": {
+      "columns": {
+        "release_id": {"type": "integer", "not_null": true, "default": null},
+        "artist_id": {"type": "text", "not_null": true, "default": null},
+        "similar_artist_ids": {"type": "text[]", "not_null": true, "default": null},
+        "scores": {"type": "real[]", "not_null": true, "default": null}
+      }
+    },
+    "public.artists": {
+      "columns": {
+        "data_id": {"type": "character varying", "not_null": true, "default": null},
+        "hash": {"type": "character varying", "not_null": true, "default": null},
+        "data": {"type": "jsonb", "not_null": true, "default": null},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "public.catalog_item_moves": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "supersession_id": {"type": "uuid", "not_null": true, "default": null},
+        "table_name": {"type": "text", "not_null": true, "default": null},
+        "row_id": {"type": "uuid", "not_null": true, "default": null},
+        "from_item_id": {"type": "uuid", "not_null": true, "default": null},
+        "to_item_id": {"type": "uuid", "not_null": true, "default": null},
+        "user_id": {"type": "uuid", "not_null": false, "default": null},
+        "moved_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.catalog_item_supersessions": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "superseded_id": {"type": "uuid", "not_null": true, "default": null},
+        "survivor_id": {"type": "uuid", "not_null": true, "default": null},
+        "cause": {"type": "text", "not_null": true, "default": null},
+        "decision_ref": {"type": "uuid", "not_null": true, "default": null},
+        "valid_from": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "valid_to": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "via_id": {"type": "uuid", "not_null": false, "default": null}
+      }
+    },
+    "public.catalog_items": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "kind": {"type": "text", "not_null": true, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.collection_snapshots": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "taken_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "content_hash": {"type": "bytea", "not_null": true, "default": null},
+        "item_count": {"type": "integer", "not_null": true, "default": null},
+        "copy_ids": {"type": "uuid[]", "not_null": true, "default": null}
+      }
+    },
+    "public.database_schema_version": {
+      "columns": {
+        "singleton": {"type": "boolean", "not_null": true, "default": "true"},
+        "package_version": {"type": "text", "not_null": true, "default": null},
+        "newest_package_version": {"type": "text", "not_null": true, "default": null},
+        "applied_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.extraction_history": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "triggered_by": {"type": "uuid", "not_null": true, "default": null},
+        "status": {"type": "character varying(20)", "not_null": true, "default": "'pending'::character varying"},
+        "started_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "record_counts": {"type": "jsonb", "not_null": false, "default": null},
+        "error_message": {"type": "text", "not_null": false, "default": null},
+        "extractor_version": {"type": "character varying(50)", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "source": {"type": "character varying(20)", "not_null": false, "default": null}
+      }
+    },
+    "public.identity_ledger_changes": {
+      "columns": {
+        "item_id": {"type": "uuid", "not_null": false, "default": null},
+        "provider": {"type": "text", "not_null": false, "default": null},
+        "entity_kind": {"type": "text", "not_null": false, "default": null},
+        "external_id": {"type": "text", "not_null": false, "default": null},
+        "rebuild": {"type": "boolean", "not_null": true, "default": "false"}
+      }
+    },
+    "public.identity_ledger_density": {
+      "columns": {
+        "kind": {"type": "text", "not_null": true, "default": null},
+        "month": {"type": "text", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": true, "default": null},
+        "dated_from": {"type": "text", "not_null": true, "default": null},
+        "events": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_density_changes": {
+      "columns": {
+        "kind": {"type": "text", "not_null": true, "default": null},
+        "month": {"type": "text", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": true, "default": null},
+        "dated_from": {"type": "text", "not_null": true, "default": null},
+        "delta": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_edition_events": {
+      "columns": {
+        "edition_id": {"type": "uuid", "not_null": true, "default": null},
+        "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": true, "default": null},
+        "events": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_edition_parents": {
+      "columns": {
+        "edition_id": {"type": "uuid", "not_null": true, "default": null},
+        "work_id": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_item_events": {
+      "columns": {
+        "item_id": {"type": "uuid", "not_null": true, "default": null},
+        "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "type": {"type": "text", "not_null": true, "default": null},
+        "kind": {"type": "text", "not_null": true, "default": null},
+        "events": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_item_mints": {
+      "columns": {
+        "item_id": {"type": "uuid", "not_null": true, "default": null},
+        "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "kind": {"type": "text", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_ledger_refresh_state": {
+      "columns": {
+        "singleton": {"type": "boolean", "not_null": true, "default": "true"},
+        "refreshed_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "duration": {"type": "interval", "not_null": true, "default": null},
+        "source_watermark": {"type": "jsonb", "not_null": false, "default": null}
+      }
+    },
+    "public.identity_ledger_work_events": {
+      "columns": {
+        "event": {"type": "text", "not_null": true, "default": null},
+        "work_id": {"type": "uuid", "not_null": true, "default": null},
+        "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "prev_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "next_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      }
+    },
+    "public.identity_ledger_work_summary": {
+      "columns": {
+        "work_id": {"type": "uuid", "not_null": true, "default": null},
+        "event": {"type": "text", "not_null": true, "default": null},
+        "evented_editions": {"type": "bigint", "not_null": true, "default": null},
+        "repaired_editions": {"type": "bigint", "not_null": true, "default": null},
+        "first_event": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "last_event": {"type": "timestamp with time zone", "not_null": true, "default": null}
+      }
+    },
+    "public.identity_link_events": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "provider": {"type": "text", "not_null": true, "default": null},
+        "entity_kind": {"type": "text", "not_null": true, "default": null},
+        "external_id": {"type": "text", "not_null": true, "default": null},
+        "event": {"type": "text", "not_null": true, "default": null},
+        "discogs_id_before": {"type": "bigint", "not_null": false, "default": null},
+        "discogs_id_after": {"type": "bigint", "not_null": false, "default": null},
+        "event_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
+        "dated_from": {"type": "text", "not_null": true, "default": null},
+        "source_ref": {"type": "text", "not_null": true, "default": null},
+        "decision_ref": {"type": "uuid", "not_null": false, "default": null},
+        "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.labels": {
+      "columns": {
+        "data_id": {"type": "character varying", "not_null": true, "default": null},
+        "hash": {"type": "character varying", "not_null": true, "default": null},
+        "data": {"type": "jsonb", "not_null": true, "default": null},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "public.loader_derived_refresh_cursor": {
+      "columns": {
+        "loader": {"type": "text", "not_null": true, "default": null},
+        "generation": {"type": "bigint", "not_null": true, "default": "0"},
+        "version": {"type": "text", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.loader_derived_refresh_job": {
+      "columns": {
+        "loader": {"type": "text", "not_null": true, "default": null},
+        "version": {"type": "text", "not_null": true, "default": null},
+        "generation": {"type": "bigint", "not_null": true, "default": null},
+        "state": {"type": "text", "not_null": true, "default": "'pending'::text"},
+        "attempt_count": {"type": "integer", "not_null": true, "default": "0"},
+        "next_attempt_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
+        "lease_owner": {"type": "text", "not_null": false, "default": null},
+        "lease_token": {"type": "uuid", "not_null": false, "default": null},
+        "lease_epoch": {"type": "bigint", "not_null": true, "default": "0"},
+        "lease_expires_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "last_error": {"type": "text", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "started_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "superseded_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      }
+    },
+    "public.loader_extraction_latch": {
+      "columns": {
+        "loader": {"type": "text", "not_null": true, "default": null},
+        "version": {"type": "text", "not_null": true, "default": null},
+        "signals": {"type": "text[]", "not_null": true, "default": "'{}'::text[]"},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "refreshed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "generation": {"type": "bigint", "not_null": false, "default": null},
+        "purge_vetoed": {"type": "text[]", "not_null": true, "default": "'{}'::text[]"}
+      }
+    },
+    "public.master_search": {
+      "columns": {
+        "master_id": {"type": "character varying", "not_null": true, "default": null},
+        "title_tsv": {"type": "tsvector", "not_null": true, "default": null},
+        "year": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "public.masters": {
+      "columns": {
+        "data_id": {"type": "character varying", "not_null": true, "default": null},
+        "hash": {"type": "character varying", "not_null": true, "default": null},
+        "data": {"type": "jsonb", "not_null": true, "default": null},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
+      }
+    },
+    "public.oauth_tokens": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "provider": {"type": "character varying(50)", "not_null": true, "default": null},
+        "access_token": {"type": "text", "not_null": true, "default": null},
+        "access_secret": {"type": "text", "not_null": true, "default": null},
+        "provider_username": {"type": "character varying(255)", "not_null": false, "default": null},
+        "provider_user_id": {"type": "character varying(255)", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.observations": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "owned_copy_id": {"type": "uuid", "not_null": false, "default": null},
+        "artifact_id": {"type": "uuid", "not_null": false, "default": null},
+        "kind": {"type": "text", "not_null": true, "default": null},
+        "value": {"type": "text", "not_null": true, "default": null},
+        "source": {"type": "text", "not_null": true, "default": null},
+        "confidence": {"type": "real", "not_null": false, "default": null},
+        "observed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.owned_copies": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "artifact_id": {"type": "uuid", "not_null": false, "default": null},
+        "item_id": {"type": "uuid", "not_null": true, "default": null},
+        "collection_row_id": {"type": "uuid", "not_null": false, "default": null},
+        "acquired_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.provider_aliases": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
+        "provider": {"type": "text", "not_null": true, "default": null},
+        "entity_kind": {"type": "text", "not_null": true, "default": null},
+        "external_id": {"type": "text", "not_null": true, "default": null},
+        "native_id": {"type": "uuid", "not_null": true, "default": null},
+        "valid_from": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "valid_to": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "confidence": {"type": "real", "not_null": true, "default": "1.0"},
+        "source": {"type": "text", "not_null": true, "default": "'catalog'::text"},
+        "asserted_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    },
+    "public.release_search": {
+      "columns": {
+        "release_id": {"type": "character varying", "not_null": true, "default": null},
+        "title_tsv": {"type": "tsvector", "not_null": true, "default": null},
+        "genres": {"type": "jsonb", "not_null": false, "default": null},
+        "year": {"type": "text", "not_null": false, "default": null},
+        "country": {"type": "text", "not_null": false, "default": null},
+        "media_families": {"type": "jsonb", "not_null": false, "default": null},
+        "media_mediums": {"type": "jsonb", "not_null": false, "default": null}
+      }
+    },
+    "public.releases": {
+      "columns": {
+        "data_id": {"type": "character varying", "not_null": true, "default": null},
+        "hash": {"type": "character varying", "not_null": true, "default": null},
+        "data": {"type": "jsonb", "not_null": true, "default": null},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null},
+        "media": {"type": "jsonb", "not_null": false, "default": null}
+      }
+    },
+    "public.sync_history": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "sync_type": {"type": "character varying(50)", "not_null": true, "default": null},
+        "status": {"type": "character varying(50)", "not_null": true, "default": "'pending'::character varying"},
+        "items_synced": {"type": "integer", "not_null": false, "default": null},
+        "pages_fetched": {"type": "integer", "not_null": false, "default": null},
+        "error_message": {"type": "text", "not_null": false, "default": null},
+        "started_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      }
+    },
+    "public.user_collections": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "release_id": {"type": "bigint", "not_null": true, "default": null},
+        "instance_id": {"type": "bigint", "not_null": false, "default": null},
+        "folder_id": {"type": "integer", "not_null": false, "default": null},
+        "title": {"type": "character varying(500)", "not_null": false, "default": null},
+        "artist": {"type": "character varying(500)", "not_null": false, "default": null},
+        "year": {"type": "integer", "not_null": false, "default": null},
+        "formats": {"type": "jsonb", "not_null": false, "default": null},
+        "media": {"type": "jsonb", "not_null": false, "default": null},
+        "label": {"type": "character varying(255)", "not_null": false, "default": null},
+        "condition": {"type": "character varying(100)", "not_null": false, "default": null},
+        "rating": {"type": "smallint", "not_null": false, "default": null},
+        "notes": {"type": "text", "not_null": false, "default": null},
+        "date_added": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "metadata": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "owned_copy_id": {"type": "uuid", "not_null": false, "default": null}
+      }
+    },
+    "public.user_wantlists": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "user_id": {"type": "uuid", "not_null": true, "default": null},
+        "release_id": {"type": "bigint", "not_null": true, "default": null},
+        "title": {"type": "character varying(500)", "not_null": false, "default": null},
+        "artist": {"type": "character varying(500)", "not_null": false, "default": null},
+        "year": {"type": "integer", "not_null": false, "default": null},
+        "format": {"type": "character varying(255)", "not_null": false, "default": null},
+        "media": {"type": "jsonb", "not_null": false, "default": null},
+        "rating": {"type": "smallint", "not_null": false, "default": null},
+        "notes": {"type": "text", "not_null": false, "default": null},
+        "date_added": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "metadata": {"type": "jsonb", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+      }
+    },
+    "public.users": {
+      "columns": {
+        "id": {"type": "uuid", "not_null": true, "default": "gen_random_uuid()"},
+        "email": {"type": "character varying(255)", "not_null": true, "default": null},
+        "hashed_password": {"type": "character varying(255)", "not_null": true, "default": null},
+        "is_active": {"type": "boolean", "not_null": true, "default": "true"},
+        "is_admin": {"type": "boolean", "not_null": true, "default": "false"},
+        "password_changed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "totp_secret": {"type": "character varying", "not_null": false, "default": null},
+        "totp_enabled": {"type": "boolean", "not_null": true, "default": "false"},
+        "totp_recovery_codes": {"type": "jsonb", "not_null": false, "default": null},
+        "totp_failed_attempts": {"type": "integer", "not_null": true, "default": "0"},
+        "totp_locked_until": {"type": "timestamp with time zone", "not_null": false, "default": null},
+        "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      }
+    }
+  }
+}

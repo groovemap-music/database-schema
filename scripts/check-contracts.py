@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 from groovemap_schema import __version__
+from groovemap_schema.declared_columns import load_declared_columns
 from groovemap_schema.postgres import (
     _ACTIVITY_STATEMENTS,
     _BOOTSTRAP_FILL_ORDER,
@@ -39,6 +40,7 @@ from groovemap_schema.postgres import (
     RELEASE_SEARCH_INDEX,
     RELEASE_SEARCH_TABLE,
     RELEASE_TITLE_TSVECTOR,
+    SCHEMA_VERSION_TABLE,
     SEEN_LIST_CLOCK_MARGIN,
     SEEN_LIST_HASH_KEY,
     SEEN_LIST_NOT_INTACT_SQLSTATE,
@@ -202,8 +204,8 @@ for column, declaration, expression in RELEASE_SEARCH_ATTRIBUTES:
 assert set(release_search["columns"]) == {"release_id", "title_tsv", *(column for column, _declaration, _expression in RELEASE_SEARCH_ATTRIBUTES)}
 assert "release_search_capture_update_media" in release_search["maintenance"]
 assert (
-    "CREATE TRIGGER release_search_capture_update_media AFTER UPDATE OF media ON public.releases\n"
-    "        FOR EACH ROW WHEN (OLD.media IS DISTINCT FROM NEW.media)"
+    "CREATE TRIGGER release_search_capture_update_media AFTER UPDATE OF media ON public.releases "
+    "FOR EACH ROW WHEN (OLD.media IS DISTINCT FROM NEW.media)"
 ) in release_search_statements["releases release_search capture triggers"]
 
 # catalog-api ranks and decade-facets masters by public.master_search (gm-database-schema-nu0c):
@@ -469,7 +471,7 @@ assert f"CREATE OR REPLACE FUNCTION {signature}\nRETURNS {returns}\n" in refresh
 
 # The graph schema is recorded as an additive object of contract v1. Every count
 # and every relation below is read back from the statement list rather than
-# restated, so a relation added, removed, or reshaped in postgres.py fails this
+# restated, so a relation added, removed, or reshaped in `groovemap_schema.pg` fails this
 # check instead of silently making the contract a stale description of the schema
 # consumers read.
 graph = contract["graph_schema"]
@@ -887,3 +889,12 @@ assert "NOT authoritative" in bootstrap["note"]
 assert "property_graph" not in contract["graph_schema"]
 
 assert __version__ == version
+
+# The applied-version record names the relation the initializer writes, with the declared columns.
+schema_version = contract["schema_version"]
+assert schema_version["kind"] == "additive"
+assert schema_version["relation"] == SCHEMA_VERSION_TABLE
+assert schema_version["writer"] == "database-schema"
+declared_version_columns = load_declared_columns()[SCHEMA_VERSION_TABLE].columns
+assert {f"database_schema_version.{column}" for column in declared_version_columns} == set(schema_version["columns"])
+assert all(shape.not_null for shape in declared_version_columns.values())

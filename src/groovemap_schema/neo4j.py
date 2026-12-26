@@ -12,6 +12,7 @@ of conflicts between constraint-backed indexes and explicit range indexes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -236,19 +237,57 @@ SCHEMA_STATEMENTS: list[tuple[str, str]] = [
 ]
 
 
-async def _execute_schema_statements(session: Any, statements: Iterable[tuple[str, str]]) -> tuple[int, int]:
-    """Execute every statement, returning success and failure counts."""
+# Initializers started together (a restart loop, two replicas) send the same statements at once.
+# Neo4j has no advisory lock to serialize them, and `IF NOT EXISTS` does not cover the race: from an
+# empty schema three concurrent initializers each failed with `EquivalentSchemaRuleAlreadyExists`
+# (another session created the same rule between the existence check and the create) and
+# `DeadlockDetected` (two schema transactions on one label). The first means the rule this statement
+# declares now exists with this exact name and definition, which is the outcome the statement wants,
+# so it counts as success. A rule that clashes by name with a different definition reports a
+# different code (`IndexWithNameAlreadyExists`, `ConstraintWithNameAlreadyExists`) and still fails.
+# A transient error is retried a bounded number of times, as Neo4j asks of every transient error.
+_EQUIVALENT_SCHEMA_RULE_CODE = "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
+_TRANSIENT_CODE_PREFIX = "Neo.TransientError."
+SCHEMA_INIT_TRANSIENT_ATTEMPTS = 5
+SCHEMA_INIT_TRANSIENT_PAUSE_S = 0.5
+
+
+async def _execute_schema_statements(
+    session: Any,
+    statements: Iterable[tuple[str, str]],
+    *,
+    transient_attempts: int = SCHEMA_INIT_TRANSIENT_ATTEMPTS,
+    transient_pause_s: float = SCHEMA_INIT_TRANSIENT_PAUSE_S,
+) -> tuple[int, int]:
+    """Execute every statement, returning success and failure counts.
+
+    A statement another initializer just applied counts as applied; a transient error is retried up
+    to `transient_attempts` times, pausing `transient_pause_s` times the attempt number in between.
+    """
     success_count = 0
     failure_count = 0
     for name, cypher in statements:
-        try:
-            result = await session.run(cypher)
-            await result.consume()
-            logger.info("✅ Schema: %s", name)
-            success_count += 1
-        except Exception as error:
-            logger.error("❌ Failed to create schema object '%s': %s", name, error)
-            failure_count += 1
+        for attempt in range(1, transient_attempts + 1):
+            try:
+                result = await session.run(cypher)
+                await result.consume()
+            except Exception as error:
+                code = str(getattr(error, "code", "") or "")
+                if code == _EQUIVALENT_SCHEMA_RULE_CODE:
+                    logger.info("✅ Schema: %s (created by another initializer)", name)
+                    success_count += 1
+                    break
+                if code.startswith(_TRANSIENT_CODE_PREFIX) and attempt < transient_attempts:
+                    logger.warning("⏳ Schema: %s hit %s (attempt %d of %d); retrying", name, code, attempt, transient_attempts)
+                    await asyncio.sleep(transient_pause_s * attempt)
+                    continue
+                logger.error("❌ Failed to create schema object '%s': %s", name, error)
+                failure_count += 1
+                break
+            else:
+                logger.info("✅ Schema: %s", name)
+                success_count += 1
+                break
     return success_count, failure_count
 
 
@@ -256,7 +295,9 @@ async def create_neo4j_schema(driver: Any) -> int:
     """Create all Neo4j constraints and indexes.
 
     Safe to call on every startup. Every statement uses IF NOT EXISTS so
-    subsequent calls are no-ops for already-created schema objects.
+    subsequent calls are no-ops for already-created schema objects. Safe to call from
+    several initializers at once: a rule another one created first counts as created, and a
+    transient error such as a schema deadlock is retried (see `_execute_schema_statements`).
 
     Args:
         driver: An AsyncResilientNeo4jDriver instance (from common.neo4j_resilient).
