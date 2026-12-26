@@ -415,7 +415,7 @@ requires-dist = [{ name = "commitizen", specifier = ">=4.19.2" }]
 
 [[package]]
 name = "groovemap-database-schema"
-version = "0.18.0"
+version = "0.19.0"
 source = { editable = "." }
 dependencies = [
     { name = "groovemap-runtime", extra = ["neo4j", "otel", "postgres"] },
