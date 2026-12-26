@@ -4,11 +4,25 @@ All notable changes to the GrooveMap database schema will be documented here.
 
 ## Unreleased
 
+## v0.19.0 (2026-12-25)
+
+### Release notes
+
 Schema-init adds a nullable `dump_version TEXT` column to `musicbrainz.artists`, `labels`, `releases` and `release_groups`, with no backfill. `musicbrainz-sql-loader` uses it to stop a late event from an older dump overwriting a newer row. Apply this schema before deploying a loader that writes the column. Adding it takes a brief `ACCESS EXCLUSIVE` lock on each of the four tables, with no rewrite.
 
 A schema-init rerun against a finished schema also skips the `graph.genre` and `graph.style` trigram indexes when they exist. Each sits in a block that checks for `pg_trgm`, which the rerun used to send every time, so it waited for `SHARE` on the table behind any open writer. No row or definition changes, and there is no manual step.
 
 Schema-init adds four `loader_seen` lists, `musicbrainz_artists`, `musicbrainz_labels`, `musicbrainz_release_groups` and `musicbrainz_releases`, each keyed on the row's `mbid`, with `_stale` and `_shadow` functions like the existing lists. `musicbrainz-sql-loader` can then purge entities deleted upstream without rewriting the unchanged ones. The lists are new unlogged tables, so applying the schema takes no lock on an existing table, and a rerun takes none either. Nothing writes to them until a loader release that names them.
+
+### Feat
+
+- **postgres**: add loader_seen lists for MusicBrainz entities
+- **postgres**: add dump_version to the MusicBrainz entity tables
+
+### Fix
+
+- **plan**: plan the trigram index blocks under their own guard
+- **postgres**: let a rerun skip the genre and style trigram index blocks
 
 ## v0.18.0 (2026-12-25)
 
