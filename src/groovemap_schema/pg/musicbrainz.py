@@ -362,6 +362,26 @@ _MUSICBRAINZ_TABLES: list[tuple[str, str]] = [
         "musicbrainz.release_groups.gm_item_id column",
         "ALTER TABLE musicbrainz.release_groups ADD COLUMN IF NOT EXISTS gm_item_id UUID",
     ),
+    # The producer stamps every record with the version of the dump it came from. `musicbrainz-sql-loader`
+    # guards its upserts with it, so a late event from an older dump cannot overwrite a newer row.
+    # Expand only: nullable, no default and no backfill, so a row written before reads NULL (version
+    # unknown) and a writer that does not name the column is unaffected.
+    (
+        "musicbrainz.artists.dump_version column",
+        "ALTER TABLE musicbrainz.artists ADD COLUMN IF NOT EXISTS dump_version TEXT",
+    ),
+    (
+        "musicbrainz.labels.dump_version column",
+        "ALTER TABLE musicbrainz.labels ADD COLUMN IF NOT EXISTS dump_version TEXT",
+    ),
+    (
+        "musicbrainz.releases.dump_version column",
+        "ALTER TABLE musicbrainz.releases ADD COLUMN IF NOT EXISTS dump_version TEXT",
+    ),
+    (
+        "musicbrainz.release_groups.dump_version column",
+        "ALTER TABLE musicbrainz.release_groups ADD COLUMN IF NOT EXISTS dump_version TEXT",
+    ),
     (
         "musicbrainz.artists.discogs_artist_id widen to BIGINT",
         _widen_to_bigint("artists", "discogs_artist_id"),

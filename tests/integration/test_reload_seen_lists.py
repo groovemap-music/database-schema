@@ -316,7 +316,7 @@ async def test_start_and_status_refuse_an_unknown_list(connection: psycopg.Async
     with pytest.raises(errors.InvalidParameterValue):
         await connection.execute("SELECT loader_seen.start('discogs', 'tracks')")
     with pytest.raises(errors.InvalidParameterValue):
-        await connection.execute("SELECT * FROM loader_seen.status('musicbrainz', 'releases', now())")
+        await connection.execute("SELECT * FROM loader_seen.status('musicbrainz', 'tracks', now())")
 
 
 async def test_reapplying_the_schema_keeps_a_list_and_its_start_time(connection: psycopg.AsyncConnection[Any]) -> None:
@@ -406,3 +406,37 @@ async def test_appending_a_reload_writes_almost_no_wal_where_the_touch_rewrites_
     append = await _wal_bytes(connection, _APPEND, (ids,))
     assert touch > 2000 * 100, touch  # every row rewritten, each new page logged whole
     assert append < touch / 50, (append, touch)
+
+
+_MB_ENTITY_TABLES = ("artists", "labels", "release_groups", "releases")
+
+
+async def test_musicbrainz_entity_lists_purge_what_the_dump_no_longer_has(connection: psycopg.AsyncConnection[Any]) -> None:
+    """gm-database-schema-6w1k: an entity deleted upstream is purged without rewriting the rest.
+
+    Each kind has a month-old row for A and B. The reload sees A only, appended and not rewritten,
+    so B is the stale set and A keeps its age (and its row version).
+    """
+    for table in _MB_ENTITY_TABLES:
+        await connection.execute(
+            f"INSERT INTO musicbrainz.{table} (mbid, name, updated_at) VALUES (%s, 'a', now() - interval '30 days'), (%s, 'b', now() - interval '30 days')",  # noqa: S608
+            (A, B),
+        )
+    versions = {t: await _value(connection, f"SELECT xmin::text FROM musicbrainz.{t} WHERE mbid = %s", (A,)) for t in _MB_ENTITY_TABLES}  # noqa: S608
+
+    for table in _MB_ENTITY_TABLES:
+        await connection.execute(f"INSERT INTO loader_seen.musicbrainz_{table} (seen_key) VALUES (%s)", (A,))  # noqa: S608
+
+    for table in _MB_ENTITY_TABLES:
+        assert await _stale(connection, f"musicbrainz_{table}") == {B}, table
+        assert await _value(connection, f"SELECT xmin::text FROM musicbrainz.{table} WHERE mbid = %s", (A,)) == versions[table]  # noqa: S608
+        shadow = await _shadow(connection, f"musicbrainz_{table}")
+        assert (shadow["total_rows"], shadow["seen_purge"], shadow["refreshed_not_seen"]) == (2, 1, 0), table
+        status = await (await connection.execute(f"SELECT seen_keys FROM loader_seen.status('musicbrainz', '{table}', {_STARTED_AT})")).fetchone()  # noqa: S608
+        assert status == (1,), table
+
+
+async def test_a_musicbrainz_entity_list_that_is_not_intact_purges_nothing(connection: psycopg.AsyncConnection[Any]) -> None:
+    await connection.execute("DELETE FROM loader_seen.lists WHERE loader = 'musicbrainz' AND data_type = 'artists'")
+    with pytest.raises(errors.ObjectNotInPrerequisiteState):
+        await _stale(connection, "musicbrainz_artists")

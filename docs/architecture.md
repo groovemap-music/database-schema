@@ -46,9 +46,10 @@ before it was split (gm-database-schema-i0y7). Each keeps its anchor here, so a 
   - <a id="neo4j-media-schema"></a>[Neo4j media schema](architecture/neo4j.md#neo4j-media-schema)
     - <a id="person-credit-counts"></a>[Person credit counts](architecture/neo4j.md#person-credit-counts)
   - <a id="neo4j-identity-projection"></a>[Neo4j identity projection](architecture/neo4j.md#neo4j-identity-projection)
-- [Identity](architecture/identity.md): native identity (ADR 0009), the Discogs dump version, and superseded catalog items.
+- [Identity](architecture/identity.md): native identity (ADR 0009), the Discogs and MusicBrainz dump versions, and superseded catalog items.
   - <a id="identity"></a>[Identity](architecture/identity.md#identity)
     - <a id="discogs-dump-version"></a>[Discogs dump version](architecture/identity.md#discogs-dump-version)
+    - <a id="musicbrainz-dump-version"></a>[MusicBrainz dump version](architecture/identity.md#musicbrainz-dump-version)
     - <a id="superseded-catalog-items"></a>[Superseded catalog items](architecture/identity.md#superseded-catalog-items)
 - [The precomputed Identity Ledger](architecture/identity-ledger.md): maintained per item, verified against a full recompute, the v0.6.3 upgrade, measurements and rollback.
   - <a id="the-precomputed-identity-ledger"></a>[The precomputed Identity Ledger](architecture/identity-ledger.md#the-precomputed-identity-ledger)

@@ -55,6 +55,15 @@ from an older dump cannot overwrite a newer row. There is no default and no back
 written before the column reads NULL (version unknown). This repository declares the column only;
 apply the schema before deploying a loader that names it.
 
+## MusicBrainz dump version
+
+The four `musicbrainz.*` entity tables (`artists`, `labels`, `releases`, `release_groups`) carry an
+additive, nullable `dump_version TEXT` column: the version of the dump a row was last written from,
+as the producer stamps it on every record. `musicbrainz-sql-loader` guards each upsert with it, so a
+late event from an older dump cannot overwrite a newer row. There is no default and no backfill, so a
+row written before the column reads NULL (version unknown). This repository declares the column
+only; apply the schema before deploying a loader that names it.
+
 ## Superseded catalog items
 
 ADR 0009's

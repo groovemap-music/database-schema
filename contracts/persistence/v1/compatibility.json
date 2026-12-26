@@ -1186,6 +1186,20 @@
     "note": "The producer stamps every Discogs record with its dump_version. The loader stores it and guards each entity upsert with it, so a late event from an older dump cannot overwrite a row from a newer one. The schema declares the column only; the comparison and its treatment of NULL belong to the loader.",
     "rollout_order": "apply this schema before a discogs-sql-loader that names the column"
   },
+  "musicbrainz_dump_version": {
+    "columns": {
+      "musicbrainz.artists.dump_version": "TEXT NULL",
+      "musicbrainz.labels.dump_version": "TEXT NULL",
+      "musicbrainz.release_groups.dump_version": "TEXT NULL",
+      "musicbrainz.releases.dump_version": "TEXT NULL"
+    },
+    "consumer": "musicbrainz-sql-loader",
+    "data": "no default and no backfill: a row written before the column, or by a writer that does not name it, reads NULL (dump version unknown)",
+    "introduced_in_contract_version": 1,
+    "kind": "additive",
+    "note": "The producer stamps every MusicBrainz record with its dump_version. The loader stores it and guards each entity upsert with it, so a late event from an older dump cannot overwrite a row from a newer one. The schema declares the column only; the comparison and its treatment of NULL belong to the loader.",
+    "rollout_order": "apply this schema before a musicbrainz-sql-loader that names the column"
+  },
   "musicbrainz_relationship_key": {
     "consumer": "musicbrainz-sql-loader",
     "introduced_in_contract_version": 1,
@@ -1306,6 +1320,22 @@
       "loader_seen.musicbrainz_external_links": {
         "reconciles": "musicbrainz.external_links",
         "seen_key": "BIGINT NOT NULL, loader_seen.hash_key(musicbrainz.external_link_key(mbid, entity_type, service_name, url))"
+      },
+      "loader_seen.musicbrainz_artists": {
+        "reconciles": "musicbrainz.artists",
+        "seen_key": "UUID NOT NULL, the row's mbid"
+      },
+      "loader_seen.musicbrainz_labels": {
+        "reconciles": "musicbrainz.labels",
+        "seen_key": "UUID NOT NULL, the row's mbid"
+      },
+      "loader_seen.musicbrainz_release_groups": {
+        "reconciles": "musicbrainz.release_groups",
+        "seen_key": "UUID NOT NULL, the row's mbid"
+      },
+      "loader_seen.musicbrainz_releases": {
+        "reconciles": "musicbrainz.releases",
+        "seen_key": "UUID NOT NULL, the row's mbid"
       }
     },
     "list_columns": {
@@ -1331,7 +1361,7 @@
       "loader_seen.start(p_loader text, p_data_type text) RETURNS timestamptz": "TRUNCATE the one list and stamp its registry row with now(), in the caller's transaction; raises 22023 for an unknown list",
       "loader_seen.intact(p_loader text, p_data_type text, p_started_at timestamptz) RETURNS boolean": "one registry read, no scan",
       "loader_seen.status(p_loader text, p_data_type text, p_started_at timestamptz) RETURNS TABLE (opened_at timestamptz, intact boolean, seen_keys bigint)": "seen_keys counts distinct keys appended at or after p_started_at; one scan of the list; raises 22023 for an unknown list",
-      "loader_seen.<list>_stale(p_started_at timestamptz) RETURNS TABLE (<row id>)": "the purge set: rows of the reconciled table with updated_at < p_started_at AND no key in the list since p_started_at; returns data_id text for Discogs lists and id bigint for MusicBrainz lists; raises 55000 when the list is not intact",
+      "loader_seen.<list>_stale(p_started_at timestamptz) RETURNS TABLE (<row id>)": "the purge set: rows of the reconciled table with updated_at < p_started_at AND no key in the list since p_started_at; returns data_id text for Discogs lists, mbid uuid for the MusicBrainz entity lists and id bigint for the MusicBrainz relationship and external-link lists; raises 55000 when the list is not intact",
       "loader_seen.<list>_shadow(p_started_at timestamptz, p_sample integer DEFAULT 20) RETURNS TABLE (intact boolean, total_rows bigint, touch_purge bigint, seen_purge bigint, refreshed_not_seen bigint, seen_not_refreshed bigint, refreshed_not_seen_sample <row id>[], seen_not_refreshed_sample <row id>[])": "for a shadow reload, which still touches: touch_purge is the old purge set (updated_at < p_started_at), seen_purge what the seen purge deletes once the touch is gone (not in the list); any refreshed_not_seen blocks the switch",
       "loader_seen.hash_key(key bytea) RETURNS bigint": "the first 8 bytes of a key hash; IMMUTABLE STRICT; a collision only keeps a stale row one more month",
       "musicbrainz.external_link_key(mbid uuid, entity_type text, service_name text, url text) RETURNS bytea": "SHA-256 of the link's unique key, length-prefixed as musicbrainz.relationship_key is; IMMUTABLE"

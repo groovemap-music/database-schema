@@ -29,6 +29,7 @@ There is one list per reconciled table and loader, in the `loader_seen` schema. 
 | `loader_seen.discogs_artists`, `_labels`, `_masters`, `_releases` | `public.<type>` | `TEXT`: the row's `data_id` |
 | `loader_seen.musicbrainz_relationships` | `musicbrainz.relationships` | `BIGINT`: `loader_seen.hash_key(musicbrainz.relationship_key(...))` over the eight key columns |
 | `loader_seen.musicbrainz_external_links` | `musicbrainz.external_links` | `BIGINT`: `loader_seen.hash_key(musicbrainz.external_link_key(mbid, entity_type, service_name, url))` |
+| `loader_seen.musicbrainz_artists`, `_labels`, `_release_groups`, `_releases` | `musicbrainz.<type>` | `UUID`: the row's `mbid` |
 
 Each list has two columns, `seen_at TIMESTAMPTZ NOT NULL DEFAULT now()` and `seen_key`. `seen_at`
 is the appending transaction's start, which is what `updated_at = NOW()` recorded. A list row
@@ -46,7 +47,17 @@ takes 44 bytes, so lux's releases need about 870 MB. Each list is:
   (`autovacuum_vacuum_insert_threshold = -1`), because it would only reread a list that is
   emptied by `TRUNCATE`. Autoanalyze stays on.
 
-A MusicBrainz list keeps 8 of its key's 32 bytes, so the purge's anti-join over 30M relationships
+The four MusicBrainz entity lists (`gm-database-schema-6w1k`) key on the row's `mbid`, which is
+its primary key: exact, 16 bytes, and with no hash to collide. Without them, an artist, label,
+release group or release deleted upstream is never purged, because the only alternative is a
+per-row marker, which would rewrite about 11M unchanged rows (jsonb WAL, plus the releases capture
+trigger) on every reload. `dump_version` (`gm-database-schema-ye1n`) does not cover the purge: it
+is written with a row and guards a late write from an older dump, so it cannot say that an
+unchanged row is still upstream. The lists are created, started, and restamped exactly as the
+others, and a rerun takes no lock on them. This repository declares them only; `musicbrainz-sql-loader`
+appends to and purges from them after a release and a pin move.
+
+A MusicBrainz relationship or external-link list keeps 8 of its key's 32 bytes, so the purge's anti-join over 30M relationships
 hashes and spills a quarter of the bytes. At 300k relationships the spill went from 40 MB to
 none. Two different rows can share 8 bytes, about 2.4e-5 times per 30M-row extraction. A
 collision only makes an unseen row look seen, so that row survives one more month. It can never

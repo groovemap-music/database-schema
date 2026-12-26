@@ -66,8 +66,8 @@ class _SeenList:
         return f"{SEEN_LIST_SCHEMA}.{self.name}"
 
 
-# A MusicBrainz list keeps 8 bytes of the row's 32-byte key: the purge's anti-join over 30M
-# relationships then hashes and spills a quarter of the bytes. Two keys can share 8 bytes (about
+# A MusicBrainz relationship or external-link list keeps 8 bytes of the row's 32-byte key: the
+# purge's anti-join over 30M relationships then hashes and spills a quarter of the bytes. Two keys can share 8 bytes (about
 # 2.4e-5 per 30M-row extraction), and that only ever makes an unseen row look seen: it survives
 # one more month, and no live row can be deleted by it.
 SEEN_LIST_HASH_KEY = f"{SEEN_LIST_SCHEMA}.hash_key"
@@ -77,10 +77,19 @@ _MB_RELATIONSHIP_KEY = (
 )
 _MB_EXTERNAL_LINK_KEY = f"{SEEN_LIST_HASH_KEY}(musicbrainz.external_link_key(e.mbid, e.entity_type, e.service_name, e.url))"
 
+_MUSICBRAINZ_SEEN_ENTITY_TABLES = ("artists", "labels", "release_groups", "releases")
+
 SEEN_LISTS: tuple[_SeenList, ...] = (
     *(_SeenList("discogs", table, f"public.{table}", "TEXT", "e.data_id", "data_id", "text") for table in _ENTITY_TABLES),
     _SeenList("musicbrainz", "relationships", "musicbrainz.relationships", "BIGINT", _MB_RELATIONSHIP_KEY, "id", "bigint"),
     _SeenList("musicbrainz", "external_links", "musicbrainz.external_links", "BIGINT", _MB_EXTERNAL_LINK_KEY, "id", "bigint"),
+    # The four entity kinds (gm-database-schema-6w1k). Their primary key is the mbid, so the list holds
+    # the mbid itself: exact, with no hash collision to reason about, and 16 bytes against the
+    # row's jsonb. A per-row `updated_at` marker would rewrite ~11M unchanged rows (jsonb WAL plus
+    # the releases capture trigger) on every reload, which is what a seen list exists to avoid.
+    # `dump_version` (gm-database-schema-ye1n) guards a late write from an older dump; it is
+    # written only with a row, so it cannot say an unchanged row is still upstream.
+    *(_SeenList("musicbrainz", table, f"musicbrainz.{table}", "UUID", "e.mbid", "mbid", "uuid") for table in _MUSICBRAINZ_SEEN_ENTITY_TABLES),
 )
 
 

@@ -496,16 +496,40 @@
         "opened_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
       }
     },
+    "loader_seen.musicbrainz_artists": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
     "loader_seen.musicbrainz_external_links": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "bigint", "not_null": true, "default": null}
       }
     },
+    "loader_seen.musicbrainz_labels": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
     "loader_seen.musicbrainz_relationships": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "bigint", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_release_groups": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      }
+    },
+    "loader_seen.musicbrainz_releases": {
+      "columns": {
+        "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
+        "seen_key": {"type": "uuid", "not_null": true, "default": null}
       }
     },
     "musicbrainz.artists": {
@@ -528,7 +552,8 @@
         "data": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
-        "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
       }
     },
     "musicbrainz.external_links": {
@@ -557,7 +582,8 @@
         "data": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
-        "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
       }
     },
     "musicbrainz.relationships": {
@@ -588,7 +614,8 @@
         "data": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
-        "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
       }
     },
     "musicbrainz.releases": {
@@ -603,7 +630,8 @@
         "media": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
-        "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+        "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
+        "dump_version": {"type": "text", "not_null": false, "default": null}
       }
     },
     "public.admin_audit_log": {

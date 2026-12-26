@@ -40,7 +40,9 @@ def _texts_digest(texts: Iterable[str]) -> str:
 
 # (what, how to build it, statement count, digest) as recorded from the unsplit module.
 _PAIR_LISTS: list[tuple[str, Callable[[], list[tuple[str, str]]], int, str]] = [
-    ("_schema_statements()", lambda: list(postgres._schema_statements()), 500, "f33533937989bb3d30db1bcd5e580200d1b3539f45e01b37f8871b7d3a9ced89"),
+    # 500 at the split; epic gm-database-schema-7efm adds 16: the MusicBrainz entity tables' four
+    # dump_version columns (ye1n), and four mbid-keyed seen lists with their _stale and _shadow (6w1k).
+    ("_schema_statements()", lambda: list(postgres._schema_statements()), 516, "116f93378f0054d42f6a9605b8204f250a51e2a5c7b80163242653881f4aece3"),
     ("_VECTOR_SCHEMA_STATEMENTS", lambda: postgres._VECTOR_SCHEMA_STATEMENTS, 3, "4b2f0f5ce62282e12ccde9a6282034ffa6c478e4373c78ebf8040fdb1978820c"),
     ("_PIPELINE_ROLE_STATEMENTS", lambda: postgres._PIPELINE_ROLE_STATEMENTS, 5, "3423e4d93dda0935085751edae5d18847a561736f0ffd9e4f7f4cec12f4e192b"),
     (

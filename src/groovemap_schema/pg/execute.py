@@ -88,6 +88,13 @@ _NOOP_INDEX_RE = re.compile(
     r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(?P<index>\w+)\s+ON\s+(?:ONLY\s+)?(?P<table>[\w.]+)",
     re.IGNORECASE,
 )
+# The extension-guarded trigram DO block (`_TRIGRAM_INDEX`): its only effect is one CREATE INDEX IF NOT
+# EXISTS, so when that index exists the block is a no-op that would still take SHARE on the table.
+_NOOP_TRIGRAM_DO_RE = re.compile(
+    r"^\s*DO\s+\$(?P<tag>\w*)\$\s*BEGIN\s+IF\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+pg_extension\s+WHERE\s+extname\s*=\s*'pg_trgm'\s*\)\s+THEN\s+"
+    r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(?P<index>\w+)\s+ON\s+(?P<table>[\w.]+)\s+USING\s+GIN\b[^;]*;\s*END\s+IF;\s*END\s*\$(?P=tag)\$\s*$",
+    re.IGNORECASE,
+)
 _NOOP_COLUMN_RE = re.compile(
     r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?P<table>[\w.]+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(?P<column>\w+)\b",
     re.IGNORECASE,
@@ -112,13 +119,16 @@ def _qualified(table: str) -> tuple[str, str]:
 def _noop_probe(statement: Any) -> tuple[str, tuple[str, ...]] | None:
     """Return the catalog probe that says whether a statement would be a no-op, or None.
 
-    Only a statement that does nothing but declare one index (CREATE INDEX IF NOT EXISTS) or add
-    one column (ADD COLUMN IF NOT EXISTS) has a probe. Anything else, including an ALTER TABLE with
+    Only a statement that does nothing but declare one index (CREATE INDEX IF NOT EXISTS, bare or inside the
+    trigram DO block) or add one column (ADD COLUMN IF NOT EXISTS) has a probe. Anything else, including an ALTER TABLE with
     a second clause, has none and is always sent.
     """
     if not isinstance(statement, str):
         return None
     if match := _NOOP_INDEX_RE.match(statement):
+        schema, _ = _qualified(match["table"])
+        return _INDEX_EXISTS_QUERY, (f"{schema}.{match['index'].lower()}",)
+    if match := _NOOP_TRIGRAM_DO_RE.match(statement):
         schema, _ = _qualified(match["table"])
         return _INDEX_EXISTS_QUERY, (f"{schema}.{match['index'].lower()}",)
     if (match := _NOOP_COLUMN_RE.match(statement)) and not _OTHER_ALTER_ACTION_RE.search(statement[match.end() :]):

@@ -130,6 +130,10 @@ EXPECTED_COLUMNS = {
     ("musicbrainz", "release_groups", "discogs_master_id", "bigint"),
     ("musicbrainz", "releases", "discogs_release_id", "bigint"),
     ("musicbrainz", "releases", "media", "jsonb"),
+    ("musicbrainz", "artists", "dump_version", "text"),
+    ("musicbrainz", "labels", "dump_version", "text"),
+    ("musicbrainz", "release_groups", "dump_version", "text"),
+    ("musicbrainz", "releases", "dump_version", "text"),
     ("musicbrainz", "relationships", "updated_at", "timestamp with time zone"),
     ("musicbrainz", "external_links", "updated_at", "timestamp with time zone"),
     # discogs-sql-loader's startup probe requires exactly these `information_schema`

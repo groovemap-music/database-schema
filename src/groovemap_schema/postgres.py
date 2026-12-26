@@ -57,6 +57,7 @@ from groovemap_schema.pg.execute import (
     _LOCK_NOT_AVAILABLE_SQLSTATE,
     _NOOP_COLUMN_RE,
     _NOOP_INDEX_RE,
+    _NOOP_TRIGRAM_DO_RE,
     _OTHER_ALTER_ACTION_RE,
     SCHEMA_INIT_LOCK_ATTEMPTS,
     SCHEMA_INIT_LOCK_RETRY_PAUSE_S,
@@ -291,6 +292,7 @@ from groovemap_schema.pg.search import (
 from groovemap_schema.pg.seen_lists import (
     _MB_EXTERNAL_LINK_KEY,
     _MB_RELATIONSHIP_KEY,
+    _MUSICBRAINZ_SEEN_ENTITY_TABLES,
     _SEEN_LIST_HASH_KEY_FUNCTION,
     _SEEN_LIST_STATEMENTS,
     _UNKNOWN_SEEN_LIST,
