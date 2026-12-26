@@ -48,7 +48,7 @@
       "otel",
       "postgres"
     ],
-    "tested_commit": "c440b6f8c23850ab20eb2851d4603cb63a58ce91",
+    "tested_commit": "a81314453ac6d72870d415567d0fac330e5a9278",
     "tested_version": "0.1.0"
   },
   "catalog_item_supersession": {
@@ -113,8 +113,8 @@
   "compatibility": {
     "additive_changes": "compatible",
     "consumer_rollout": "expand, migrate consumers, then contract",
-    "destructive_changes": "require a new major contract and an explicit migration",
-    "rollback": "every destructive migration requires a tested rollback or restore procedure"
+    "destructive_changes": "require a new major contract and an explicit migration, except a retirement: a relation no consumer reads any more may be dropped within the same major contract once its consumers have stopped using it (see retired_relations), and the initializer refuses to drop a retired table that still holds rows unless POSTGRES_ALLOW_RETIRED_DROP is set",
+    "rollback": "every destructive migration requires a tested rollback or restore procedure; for a retirement the restore procedure is the operator's backup of the table, taken before POSTGRES_ALLOW_RETIRED_DROP is set"
   },
   "contract": "groovemap.persistence",
   "extraction_history_source": {
@@ -1410,10 +1410,27 @@
       "idx_service_health_recorded_service"
     ],
     "kind": "retirement",
+    "non_empty_drop": "refused with an error and a nonzero exit unless POSTGRES_ALLOW_RETIRED_DROP is true; the row count is logged before any drop",
     "relations": [
       "public.queue_metrics",
       "public.service_health_metrics"
     ]
+  },
+  "schema_version": {
+    "columns": {
+      "database_schema_version.applied_at": "TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+      "database_schema_version.newest_package_version": "TEXT NOT NULL",
+      "database_schema_version.package_version": "TEXT NOT NULL",
+      "database_schema_version.singleton": "BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton)"
+    },
+    "consumers": [],
+    "data": "one row, written only by the initializer after an apply in which every statement succeeded and every declared column matched the catalog; package_version is the last package to complete such an apply, newest_package_version the newest one ever to have",
+    "drift_check": "after the statements, every declared table column's type, nullability and default is compared with the catalog (groovemap_schema/declared_columns.json); a difference fails the init, unless newest_package_version is newer than the running package (a rollback), when it is logged as a warning; an undeclared column is only logged",
+    "introduced_in_contract_version": 1,
+    "kind": "additive",
+    "relation": "public.database_schema_version",
+    "rollback": "a deliberate schema rollback that undoes a newer version's changes deletes the row or sets newest_package_version to the version it restored",
+    "writer": "database-schema"
   },
   "sources": [
     "src/groovemap_schema/neo4j.py",

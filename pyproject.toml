@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "groovemap-database-schema"
-version = "0.17.0"
+version = "0.18.0"
 description = "Runnable Neo4j and PostgreSQL schema initializer for GrooveMap"
 authors = [{name = "Robert Wlodarczyk", email = "robert@simplicityguy.com"}]
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "License :: OSI Approved :: MIT License",
@@ -21,6 +21,7 @@ classifiers = [
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = [
+    "meteorjson>=3.13.0,<4",
     "groovemap-runtime[neo4j,otel,postgres]==0.1.0",
     "psycopg[binary]>=3.3.5",
 ]
@@ -38,6 +39,7 @@ dev = [
     "build>=1.6.1",
     "commitizen>=4.19.2",
     "cyclonedx-bom>=7.5.0",
+    "groovemap-commitizen-rule",
     "mypy>=2.4.0",
     "pip-audit>=2.10.1",
     "pip-licenses>=5.5.5",
@@ -55,14 +57,25 @@ packages = ["src/groovemap_schema"]
 [tool.hatch.build.targets.wheel.force-include]
 "contracts" = "groovemap_schema/contracts"
 
+# Ship only what building the wheel needs. Hatchling's sdist honours the tracked .gitignore but not
+# .git/info/exclude, so without this list a local build packs every untracked directory (the issue
+# tracker under .beads/ and .bh/ included). Hatchling always adds pyproject.toml, .gitignore, the
+# readme and the license-files on top. scripts/check_sdist.py enforces the list in `just check`.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "contracts"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
 [tool.uv]
 exclude-newer = "7 days"
+# Admit only the vetted security-fix release; retain the default cooldown otherwise.
+exclude-newer-package = { meteorjson = "2026-12-10T00:00:00Z" }
 
 [tool.uv.sources]
-groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "c440b6f8c23850ab20eb2851d4603cb63a58ce91" }
+# The Commitizen rule [tool.commitizen] names; a dev-only local package, never shipped in the wheel.
+groovemap-commitizen-rule = { path = "tools/commitizen-rule", editable = true }
+groovemap-runtime = { git = "https://github.com/groovemap-music/python-libraries.git", rev = "a81314453ac6d72870d415567d0fac330e5a9278" }
 
 [tool.ruff]
 line-length = 150
@@ -80,6 +93,10 @@ lines-after-imports = 2
 "**/__init__.py" = ["F401"]
 "tests/**/*.py" = ["PLC", "S105", "T201"]
 "scripts/*.py" = ["S108", "T201"]
+# Every import in the facade is a re-export: `groovemap_schema.postgres` is the import path other
+# repositories use for the names `groovemap_schema.pg` defines, and `tests/test_postgres_statement_identity.py`
+# checks the ones they use.
+"src/groovemap_schema/postgres.py" = ["F401"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -107,6 +124,7 @@ markers = [
     "benchmark: performance regression benchmarks",
     "e2e: end-to-end tests requiring external services",
     "integration: tests requiring a live backing service",
+    "neo4j_only: integration tests that need only Neo4j; `just test-integration-neo4j` runs them without PostgreSQL",
 ]
 
 [tool.coverage.run]
@@ -123,7 +141,10 @@ exclude_lines = [
 ]
 
 [tool.commitizen]
-name = "cz_conventional_commits"
+# Conventional Commits read from each commit's subject only, so text quoted in a body (such as the
+# upstream release notes in a Dependabot squash merge) cannot bump the version. Mark a breaking
+# change with `!` in the subject. See tools/commitizen-rule.
+name = "cz_subject_conventional_commits"
 version_provider = "uv"
 version_scheme = "pep440"
 major_version_zero = true

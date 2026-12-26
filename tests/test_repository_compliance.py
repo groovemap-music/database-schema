@@ -11,11 +11,11 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CI_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-RELEASE_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-SUPERSEDED_CI_REVISION = "dbf22ed83d486e9484fc8c6385c7c3e5995700e4"
-SUPERSEDED_RELEASE_REVISION = "833cb464507678c38ab78bd4718ce697399463e9"
-SINGLE_PLATFORM_RELEASE_REVISION = "9c0473aa7042f4cd78939d4a4e8254af879c501d"
+# The current automation release, v0.1.0. Dependabot moves the SHA and its comment together.
+PINNED_SHA = "8e00573c94eac5e4f9a5cad6b989b51f6572fde5"
+PINNED = f"{PINNED_SHA} # v0.1.0"
+# A different full SHA with a newer version comment: a Dependabot bump must keep passing.
+BUMPED_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def indexed_fixture(root: Path) -> None:
@@ -43,13 +43,17 @@ def indexed_fixture(root: Path) -> None:
 @pytest.mark.parametrize(
     ("workflow_name", "before", "after", "expected_valid"),
     [
-        pytest.param("ci.yml", CI_REVISION, CI_REVISION, True, id="current-ci-and-release"),
-        pytest.param("ci.yml", CI_REVISION, SUPERSEDED_CI_REVISION, False, id="superseded-ci-rejected"),
-        pytest.param("ci.yml", CI_REVISION, "1" * 40, False, id="foreign-ci-revision-rejected"),
+        pytest.param("ci.yml", PINNED, PINNED, True, id="current-pin-accepted"),
+        pytest.param("release.yml", PINNED, PINNED, True, id="current-release-pin-accepted"),
+        pytest.param("ci.yml", PINNED, f"{BUMPED_SHA} # v0.2.0", True, id="bumped-sha-with-version-comment-accepted"),
+        pytest.param("release.yml", PINNED, f"{BUMPED_SHA} # v1.10.3", True, id="bumped-release-sha-accepted"),
+        pytest.param("ci.yml", PINNED, PINNED_SHA, False, id="missing-version-comment-rejected"),
+        pytest.param("release.yml", PINNED, PINNED_SHA, False, id="missing-version-comment-release-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA[:12]} # v0.1.0", False, id="short-sha-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA.upper()} # v0.1.0", False, id="uppercase-sha-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA} # main", False, id="non-version-comment-rejected"),
+        pytest.param("ci.yml", PINNED, f"{PINNED_SHA} # v0.1", False, id="partial-version-comment-rejected"),
         pytest.param("ci.yml", "groovemap-music/automation", "foreign/automation", False, id="foreign-ci-owner-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, SUPERSEDED_RELEASE_REVISION, False, id="superseded-release-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, "1" * 40, False, id="foreign-release-revision-rejected"),
-        pytest.param("release.yml", RELEASE_REVISION, SINGLE_PLATFORM_RELEASE_REVISION, False, id="single-platform-release-revision-rejected"),
     ],
 )
 def test_exact_independent_workflow_policy(tmp_path: Path, workflow_name: str, before: str, after: str, expected_valid: bool) -> None:
@@ -73,7 +77,7 @@ def test_exact_independent_workflow_policy(tmp_path: Path, workflow_name: str, b
     else:
         assert result.returncode != 0
         reusable_name = "reusable-ci.yml" if workflow_name == "ci.yml" else "reusable-release.yml"
-        assert f"{workflow_name} must pin {reusable_name} to the approved automation commit" in result.stderr
+        assert f"{workflow_name} must pin {reusable_name} to a full lowercase commit SHA" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -103,3 +107,87 @@ def test_release_must_publish_both_platforms_from_a_complete_context(tmp_path: P
 
     assert result.returncode != 0
     assert "release does not execute the full shared release contract" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after", "message"),
+    [
+        pytest.param(".github/workflows/ci.yml", "  automation-pin:\n", "  pin-check:\n", "automation-pin job", id="job-renamed"),
+        pytest.param(
+            ".github/workflows/ci.yml", "    name: Automation pin\n", "    name: Pin\n", "automation-pin job is missing", id="check-name-changed"
+        ),
+        pytest.param(".github/workflows/ci.yml", "          persist-credentials: false\n", "", "persist-credentials", id="credentials-persisted"),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "      contents: read\n    steps:",
+            "      contents: write\n    steps:",
+            "contents: read",
+            id="write-permission",
+        ),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/checkout@v7",
+            "only action",
+            id="checkout-unpinned",
+        ),
+        pytest.param(".github/workflows/ci.yml", "--verify\n", "\n", "automation-pin job is missing", id="verifier-network-mode-dropped"),
+        pytest.param(
+            ".github/CODEOWNERS",
+            "/.github/workflows/ @groovemap-music/maintainers\n",
+            "",
+            "CODEOWNERS must name /.github/workflows/",
+            id="codeowners-workflows",
+        ),
+        pytest.param(
+            ".github/CODEOWNERS",
+            "/scripts/verify-automation-pin.py @groovemap-music/maintainers\n",
+            "",
+            "CODEOWNERS must name /scripts",
+            id="codeowners-verifier",
+        ),
+        pytest.param(
+            ".github/workflows/ci.yml",
+            "    steps:\n",
+            "    steps:\n      - uses: actions/setup-python@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+            "only action",
+            id="extra-action",
+        ),
+    ],
+)
+def test_the_caller_owned_pin_job_and_its_ownership_are_required(tmp_path: Path, path: str, before: str, after: str, message: str) -> None:
+    indexed_fixture(tmp_path)
+    target = tmp_path / path
+    text = target.read_text()
+    assert text.count(before) == 1
+    target.write_text(text.replace(before, after))
+
+    result = subprocess.run(  # noqa: S603 - actual repository-owned checker in an isolated fixture
+        [sys.executable, str(tmp_path / "scripts" / "check-repository.py")],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_a_hidden_automation_reference_fails_the_offline_check(tmp_path: Path) -> None:
+    indexed_fixture(tmp_path)
+    workflow = tmp_path / ".github" / "workflows" / "release.yml"
+    workflow.write_text(
+        workflow.read_text() + '\n  # a quoted reuse\n  x:\n    uses: "groovemap-music/automation/.github/workflows/reusable-ci.yml@main"\n'
+    )
+
+    result = subprocess.run(  # noqa: S603 - actual repository-owned checker in an isolated fixture
+        [sys.executable, str(tmp_path / "scripts" / "check-repository.py")],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "automation pin check" in result.stderr

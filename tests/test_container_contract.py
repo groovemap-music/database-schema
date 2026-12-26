@@ -11,8 +11,8 @@ import pytest
 
 
 ROOT = Path(__file__).parent.parent
-AUTOMATION_REVISION = "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"
-PYTHON_LIBRARIES_REVISION = "c440b6f8c23850ab20eb2851d4603cb63a58ce91"
+AUTOMATION_PIN = re.compile(r"[0-9a-f]{40} # v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
+PYTHON_LIBRARIES_REVISION = "a81314453ac6d72870d415567d0fac330e5a9278"
 POSTGRES_BASE_IMAGE = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
 POSTGRES_LOCAL_IMAGE = "database-schema-postgres19-pgvector:local"
 
@@ -194,18 +194,15 @@ def test_legal_and_repository_documentation_contract() -> None:
     assert "runtime-configuration.md" in docs
 
 
-def test_reusable_workflows_are_immutably_pinned() -> None:
-    expected = {
-        "ci.yml": ("reusable-ci.yml", "233a6a1d2c29f8c8fe6a7c36b19dc385936a044c"),
-        "release.yml": ("reusable-release.yml", AUTOMATION_REVISION),
-    }
-    for name, (reusable_name, approved_revision) in expected.items():
+def test_reusable_workflows_are_pinned_to_a_full_sha_with_a_version_comment() -> None:
+    for name, reusable_name in (("ci.yml", "reusable-ci.yml"), ("release.yml", "reusable-release.yml")):
         workflow = (ROOT / ".github" / "workflows" / name).read_text()
         refs = re.findall(
-            rf"uses: groovemap-music/automation/\.github/workflows/{reusable_name}@([^\s]+)",
+            rf"uses: groovemap-music/automation/\.github/workflows/{reusable_name}@([^\n]*)",
             workflow,
         )
-        assert refs == [approved_revision]
+        assert len(refs) == 1
+        assert AUTOMATION_PIN.fullmatch(refs[0].rstrip()) is not None
         assert "groovemap-music/.github/" not in workflow
         assert "secrets: inherit" not in workflow
 
@@ -217,7 +214,7 @@ def test_dependabot_pull_requests_run_the_ordinary_required_ci_graph() -> None:
     assert "schedule:" in workflow
     assert "workflow_dispatch:" in workflow
     jobs = workflow.split("jobs:\n", 1)[1]
-    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required"]
+    assert re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", jobs, re.MULTILINE) == ["required", "automation-pin"]
     assert "jobs:\n  required:" in workflow
     assert "github.actor" not in workflow.lower()
     assert "dependabot" not in workflow.lower()
@@ -307,7 +304,7 @@ def test_integration_tier_raises_shared_memory_for_the_hnsw_build() -> None:
     """A parallel HNSW build needs `/dev/shm` at least as large as `maintenance_work_mem`.
 
     The tier raises Docker's 64 MB default only to fit the suite's own modest,
-    test-only `maintenance_work_mem` (see docs/architecture.md, "Building the
+    test-only `maintenance_work_mem` (see docs/architecture/vectors.md, "Building the
     artist HNSW index"), never the ~2 GB ADR 0013 documents for production.
     """
     script = (ROOT / "scripts" / "test-integration.sh").read_text()

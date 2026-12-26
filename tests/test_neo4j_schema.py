@@ -1,10 +1,11 @@
 """Tests for the Neo4j schema definitions."""
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from groovemap_schema import neo4j as neo4j_schema
 from groovemap_schema.neo4j import SCHEMA_STATEMENTS, create_neo4j_schema
 
 
@@ -245,4 +246,79 @@ class TestCreateNeo4jSchema:
         # Must not raise even if all statements fail
         await create_neo4j_schema(mock_driver)
 
+        assert session.run.await_count == len(SCHEMA_STATEMENTS)
+
+
+class _CodedError(Exception):
+    """Carries a Neo4j status code the way `neo4j.exceptions.Neo4jError` does."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+_EQUIVALENT = "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists"
+_DEADLOCK = "Neo.TransientError.Transaction.DeadlockDetected"
+
+
+class TestConcurrentInitializers:
+    """Initializers started together race on the same rules; none of them may fail for it.
+
+    From an empty schema, three real initializers each failed with `EquivalentSchemaRuleAlreadyExists`
+    and `DeadlockDetected` (tests/integration/test_concurrent_initializers.py proves the fix live).
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_rule_another_initializer_just_created_counts_as_created(self, mock_driver: MagicMock) -> None:
+        session = mock_driver.session.return_value
+        session.run = AsyncMock(side_effect=_CodedError(_EQUIVALENT))
+
+        assert await create_neo4j_schema(mock_driver) == 0
+        # Not retried: the rule exists, so there is nothing left to do.
+        assert session.run.await_count == len(SCHEMA_STATEMENTS)
+
+    @pytest.mark.asyncio
+    async def test_a_transient_deadlock_is_retried_until_it_applies(self, mock_driver: MagicMock) -> None:
+        session = mock_driver.session.return_value
+        failures_left = {name: 2 for name, _cypher in SCHEMA_STATEMENTS[:3]}
+        cypher_to_name = {cypher: name for name, cypher in SCHEMA_STATEMENTS}
+
+        async def deadlock_twice(cypher: str, *_: Any, **__: Any) -> AsyncMock:
+            name = cypher_to_name[cypher]
+            if failures_left.get(name, 0):
+                failures_left[name] -= 1
+                raise _CodedError(_DEADLOCK)
+            return AsyncMock()
+
+        session.run = AsyncMock(side_effect=deadlock_twice)
+
+        with patch.object(neo4j_schema.asyncio, "sleep", AsyncMock()) as sleep:
+            assert await create_neo4j_schema(mock_driver) == 0
+        assert session.run.await_count == len(SCHEMA_STATEMENTS) + 6
+        assert sleep.await_count == 6
+
+    @pytest.mark.asyncio
+    async def test_a_transient_error_that_persists_fails_after_the_bounded_attempts(self, mock_driver: MagicMock) -> None:
+        session = mock_driver.session.return_value
+        session.run = AsyncMock(side_effect=_CodedError(_DEADLOCK))
+
+        with patch.object(neo4j_schema.asyncio, "sleep", AsyncMock()):
+            assert await create_neo4j_schema(mock_driver) == len(SCHEMA_STATEMENTS)
+        assert session.run.await_count == len(SCHEMA_STATEMENTS) * neo4j_schema.SCHEMA_INIT_TRANSIENT_ATTEMPTS
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # Same name, different definition: schema drift, never a race to forgive.
+            "Neo.ClientError.Schema.IndexWithNameAlreadyExists",
+            "Neo.ClientError.Schema.ConstraintWithNameAlreadyExists",
+            "Neo.ClientError.Statement.SyntaxError",
+        ],
+    )
+    async def test_any_other_schema_error_still_fails_once(self, mock_driver: MagicMock, code: str) -> None:
+        session = mock_driver.session.return_value
+        session.run = AsyncMock(side_effect=_CodedError(code))
+
+        assert await create_neo4j_schema(mock_driver) == len(SCHEMA_STATEMENTS)
         assert session.run.await_count == len(SCHEMA_STATEMENTS)

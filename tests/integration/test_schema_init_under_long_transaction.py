@@ -227,13 +227,13 @@ async def test_a_finished_schema_reruns_while_a_transaction_holds_the_musicbrain
     kinds = ("artists", "labels", "release_groups", "releases")
     async with await psycopg.AsyncConnection.connect(**_params(dbname)) as holder:
         for table in kinds:
-            for relation in (sql.Identifier("musicbrainz", table), sql.Identifier("loader_seen", f"musicbrainz_{table}")):
-                if kind == "reader":
-                    await holder.execute(sql.SQL("SELECT count(*) FROM {}").format(relation))
-                elif relation.strings[0] == "loader_seen":
-                    await holder.execute(sql.SQL("INSERT INTO {} (seen_key) VALUES (gen_random_uuid())").format(relation))
-                else:
-                    await holder.execute(sql.SQL("INSERT INTO {} (mbid, name) VALUES (gen_random_uuid(), 'held')").format(relation))
+            # Each relation with the row a writer appends to it: an entity row, and its seen-list key.
+            for relation, write in (
+                (sql.Identifier("musicbrainz", table), "INSERT INTO {} (mbid, name) VALUES (gen_random_uuid(), 'held')"),
+                (sql.Identifier("loader_seen", f"musicbrainz_{table}"), "INSERT INTO {} (seen_key) VALUES (gen_random_uuid())"),
+            ):
+                statement = "SELECT count(*) FROM {}" if kind == "reader" else write
+                await holder.execute(sql.SQL(statement).format(relation))  # type: ignore[arg-type]
         try:
             with caplog.at_level("INFO"):
                 failures = await create_postgres_schema(_Pool(dbname), lock_timeout_ms=LOCK_TIMEOUT_MS, lock_attempts=ATTEMPTS)

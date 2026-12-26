@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -35,7 +36,8 @@ from psycopg import sql
 
 from groovemap_schema import __version__
 from groovemap_schema.neo4j import create_neo4j_schema
-from groovemap_schema.postgres import EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
+from groovemap_schema.plan import PLAN_EXIT_DROPS, SchemaPlan, plan_postgres_schema, render_plan
+from groovemap_schema.postgres import ALLOW_RETIRED_DROP_ENV, EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
 
 
 if TYPE_CHECKING:
@@ -55,6 +57,12 @@ POSTGRES_DATABASE = os.environ.get("POSTGRES_DATABASE", "groovemap")
 # Pre-provisioned mode: an operator created the database, the runtime role and the extensions on
 # a shared server. The initializer then verifies and applies schema inside that database only.
 PREPROVISIONED_ENV = "POSTGRES_PREPROVISIONED"
+
+# Refusing to guess a target: a bare `database-schema` would otherwise act on whatever answers on
+# localhost with the built-in password. The host variables must be set; the built-in passwords are
+# accepted only when this variable says so (local development).
+ALLOW_DEFAULT_PASSWORDS_ENV = "GROOVEMAP_ALLOW_DEFAULT_PASSWORDS"
+BUILT_IN_PASSWORD = "groovemap"  # noqa: S105 -- the default being refused, not a credential in use
 
 SERVICE_NAME = "database-schema"
 BANNER = r"""
@@ -191,21 +199,38 @@ def _postgres_connection_params() -> dict[str, Any]:
     }
 
 
+_DATABASE_EXISTS_QUERY = "SELECT 1 FROM pg_database WHERE datname = %s"
+
+
 def _ensure_postgres_database(params: dict[str, Any]) -> None:
-    """Create the target PostgreSQL database when it does not yet exist."""
+    """Create the target PostgreSQL database when it does not yet exist.
+
+    Another initializer may create it between the check and the `CREATE DATABASE`. That is the
+    outcome this step wants, so it counts as success: `DuplicateDatabase` (42P04) when the other
+    creation committed before ours started, and a `UniqueViolation` (23505) on
+    `pg_database_datname_index` when both were in flight at once, which is what a real race on
+    PostgreSQL 19 reports. Either is accepted only once `pg_database` shows the database exists.
+    """
     admin_params = {**params, "dbname": "postgres"}
     logger.info("Ensuring PostgreSQL database exists", database=POSTGRES_DATABASE)
     with (
         psycopg.connect(**admin_params, autocommit=True) as connection,
         connection.cursor() as cursor,
     ):
-        cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (POSTGRES_DATABASE,))
+        cursor.execute(_DATABASE_EXISTS_QUERY, (POSTGRES_DATABASE,))
         if cursor.fetchone():
             logger.info("PostgreSQL database already exists", database=POSTGRES_DATABASE)
             return
-        cursor.execute(  # nosemgrep: identifier is escaped by psycopg.sql.Identifier
-            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(POSTGRES_DATABASE))
-        )
+        try:
+            cursor.execute(  # nosemgrep: identifier is escaped by psycopg.sql.Identifier
+                sql.SQL("CREATE DATABASE {}").format(sql.Identifier(POSTGRES_DATABASE))
+            )
+        except (psycopg.errors.DuplicateDatabase, psycopg.errors.UniqueViolation) as error:
+            cursor.execute(_DATABASE_EXISTS_QUERY, (POSTGRES_DATABASE,))
+            if not cursor.fetchone():
+                raise
+            logger.info("PostgreSQL database was created by another initializer", database=POSTGRES_DATABASE, sqlstate=error.sqlstate)
+            return
         logger.info("PostgreSQL database created", database=POSTGRES_DATABASE)
 
 
@@ -290,6 +315,11 @@ def _schema_succeeded(store: str, failure_count: int) -> bool:
     return True
 
 
+def _allow_retired_drop_enabled() -> bool:
+    """Return whether POSTGRES_ALLOW_RETIRED_DROP permits dropping a non-empty retired table."""
+    return os.environ.get(ALLOW_RETIRED_DROP_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 async def _apply_postgres_schema(params: dict[str, Any], *, preprovisioned: bool = False) -> bool:
     """Apply all PostgreSQL schema statements. Telemetry is owned by _initialize_store."""
     pool: AsyncPostgreSQLPool | None = None
@@ -303,8 +333,11 @@ async def _apply_postgres_schema(params: dict[str, Any], *, preprovisioned: bool
         )
         await pool.initialize()
         if preprovisioned:
-            return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool, preprovisioned=True))
-        return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool))
+            return _schema_succeeded(
+                "PostgreSQL",
+                await create_postgres_schema(pool, preprovisioned=True, allow_retired_drop=_allow_retired_drop_enabled()),
+            )
+        return _schema_succeeded("PostgreSQL", await create_postgres_schema(pool, allow_retired_drop=_allow_retired_drop_enabled()))
     except Exception as error:
         logger.error("PostgreSQL schema initialization failed", error=str(error))
         _mark_store_error(error)
@@ -346,6 +379,43 @@ async def _apply_neo4j_schema() -> bool:
 async def _init_neo4j() -> bool:
     """Apply the Neo4j schema inside its measured `schema_init neo4j` span."""
     return await _initialize_store("neo4j", _apply_neo4j_schema)
+
+
+async def _plan_postgres(params: dict[str, Any]) -> SchemaPlan:
+    """Plan the PostgreSQL schema inside one read-only transaction, then roll it back.
+
+    The transaction is read-only on the server (`set_read_only`), so a write fails with 25006 even
+    if a statement were misjudged. Nothing is created: not the database, a role, nor an extension.
+    """
+    async with await psycopg.AsyncConnection.connect(**params) as connection:
+        await connection.set_read_only(True)
+        try:
+            async with connection.cursor() as cursor:
+                return await plan_postgres_schema(
+                    cursor,
+                    preprovisioned=_preprovisioned_enabled(),
+                    allow_retired_drop=_allow_retired_drop_enabled(),
+                )
+        finally:
+            await connection.rollback()
+
+
+async def plan_main() -> int:
+    """Print what the next run would send to PostgreSQL and return 0, or PLAN_EXIT_DROPS when it drops.
+
+    Starts no telemetry and no Neo4j driver, and never creates the database: a database that does not
+    exist yet is reported as a failure, and the first real run creates it.
+    """
+    setup_logging(SERVICE_NAME, log_file=Path("/logs/database-schema.log"))
+    params = _postgres_connection_params()
+    try:
+        plan = await _plan_postgres(params)
+    except Exception as error:
+        logger.error("Could not plan the PostgreSQL schema", error=str(error))
+        print(f"{SERVICE_NAME}: cannot plan: {error}", file=sys.stderr)  # noqa: T201 -- the plan is this command's output
+        return 1
+    print(render_plan(plan, database=POSTGRES_DATABASE))  # noqa: T201 -- the plan is this command's output
+    return PLAN_EXIT_DROPS if plan.drops else 0
 
 
 async def main() -> int:
@@ -395,6 +465,30 @@ async def main() -> int:
         shutdown_telemetry()
 
 
+def _env_enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def target_problems(*, plan: bool) -> list[str]:
+    """Return what must still be set before the command may touch a database; empty when it may run.
+
+    A run needs POSTGRES_HOST and NEO4J_HOST, and refuses the built-in password for either store
+    unless GROOVEMAP_ALLOW_DEFAULT_PASSWORDS is enabled. --plan reads PostgreSQL only, so it needs
+    POSTGRES_HOST and no password setting.
+    """
+    problems: list[str] = []
+    hosts = ["POSTGRES_HOST"] if plan else ["POSTGRES_HOST", "NEO4J_HOST"]
+    problems.extend(f"{name} is not set: set it to the host to act on" for name in hosts if not os.environ.get(name, "").strip())
+    if not plan and not _env_enabled(ALLOW_DEFAULT_PASSWORDS_ENV):
+        for name, value in (("POSTGRES_PASSWORD", POSTGRES_PASSWORD), ("NEO4J_PASSWORD", NEO4J_PASSWORD)):
+            if value == BUILT_IN_PASSWORD:
+                problems.append(
+                    f"{name} is unset or is the built-in default password: set {name} (or {name}_FILE), "
+                    f"or set {ALLOW_DEFAULT_PASSWORDS_ENV}=1 to accept the default on a local development database"
+                )
+    return problems
+
+
 def cli(argv: list[str] | None = None) -> NoReturn:
     """Parse the stable command interface and run the one-shot initializer."""
     parser = argparse.ArgumentParser(
@@ -402,8 +496,22 @@ def cli(argv: list[str] | None = None) -> NoReturn:
         description="Apply the GrooveMap PostgreSQL and Neo4j schemas.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.parse_args(argv)
-    raise SystemExit(asyncio.run(main()))
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help=(
+            "connect to PostgreSQL read-only, print the statements the next run would send in order with every "
+            "DROP marked, and exit without writing. Exit status 0: nothing is dropped; "
+            f"{PLAN_EXIT_DROPS}: the plan drops something; 1: the plan could not be made. Neo4j is not planned"
+        ),
+    )
+    args = parser.parse_args(argv)
+    problems = target_problems(plan=args.plan)
+    if problems:
+        for problem in problems:
+            print(f"{SERVICE_NAME}: refusing to start: {problem}", file=sys.stderr)  # noqa: T201 -- operator-facing refusal
+        raise SystemExit(2)
+    raise SystemExit(asyncio.run(plan_main() if args.plan else main()))
 
 
 if __name__ == "__main__":
