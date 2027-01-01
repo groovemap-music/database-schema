@@ -4,6 +4,10 @@ All notable changes to the GrooveMap database schema will be documented here.
 
 ## Unreleased
 
+### Release notes
+
+A schema-init rerun against a finished schema now takes no lock on any graph view or table. It used to re-send the 37 `graph` views, the eight capture triggers and the two `n_distinct` settings, which take ACCESS EXCLUSIVE, SHARE ROW EXCLUSIVE and SHARE UPDATE EXCLUSIVE, so one open reader of a graph view, one open writer or a manual `ANALYZE` of `graph.credited_on` stopped the run with exit 1. Each view and trigger now carries a comment with a digest of its definition, and a rerun sends only what differs. A database from before this release is sent each view and trigger once, on its first run, and stamped; that first run takes the same locks as before, so run it when nothing holds those views. The one new comment is on the `activity.events` claim trigger. `--plan` no longer keeps SHARE ROW EXCLUSIVE on `activity.events` until it ends. No table, column or index changes, and the contract is unchanged.
+
 ## v0.19.0 (2026-12-25)
 
 ### Release notes

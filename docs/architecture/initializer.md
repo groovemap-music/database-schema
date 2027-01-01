@@ -144,7 +144,10 @@ Two changes, neither of which changes what the schema is:
 1. **A statement that would be a no-op is not sent.** Immediately before a
    `CREATE [UNIQUE] INDEX IF NOT EXISTS` or a single-clause `ADD COLUMN IF NOT EXISTS`,
    `create_postgres_schema` asks the catalog whether that one index or column exists now
-   (`to_regclass` and `pg_attribute`; no lock on any table) and skips the statement if it does. The
+   (`to_regclass` and `pg_attribute`; no lock on any table) and skips the statement if it does. A
+   `CREATE OR REPLACE VIEW` or `CREATE OR REPLACE TRIGGER` is skipped the same way when the comment
+   stamped on it is the digest of its definition, and `SET (n_distinct = ...)` when the column
+   already holds the value. The
    check is made per statement, never from a snapshot taken at the start, because the init itself
    drops indexes (the hash-index and free-text-key migrations retire an index that a later
    `CREATE INDEX IF NOT EXISTS` recreates), and a stale answer would skip that recreate. An
@@ -181,8 +184,11 @@ and a reader polling the table every 50 ms (`tests/integration/test_schema_init_
 
 **What to do if schema init meets a running rarity job.**
 
-- *A re-run of an unchanged schema:* nothing. It skips the index and column statements, takes no
-  lock on the rarity tables, and finishes while the job runs.
+- *A re-run of an unchanged schema:* nothing. It skips the index and column statements, the graph
+  views, the capture triggers and the two `n_distinct` settings, takes no lock on any table or view,
+  and finishes while the job, a reader of a graph view, a writer or a manual `ANALYZE` runs. Each
+  view and trigger carries a comment with a digest of its definition (`gm-view:` and
+  `gm-trigger:`); a database from before that is sent each one once on its first run and stamped.
 - *An upgrade that adds an index or column to `insights.release_rarity`* (for instance
   `label_ids` and `artist_ids`) **now fails the deploy instead of waiting for the job**: the init stops with `Schema init stopped at '<statement>'` and a
   non-zero failure count. Nothing was half-applied; each statement is idempotent. Wait for the job

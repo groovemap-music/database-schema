@@ -485,10 +485,17 @@ class TestEventIdempotency:
     def test_backfill_is_guarded_on_the_trigger_and_runs_under_the_insert_lock(self) -> None:
         body = self._trigger()
         lock = body.index("LOCK TABLE activity.events IN SHARE ROW EXCLUSIVE MODE;")
-        guard = body.index("tgname = 'activity_events_claim_idempotency_key'")
+        guard = body.rindex("tgname = 'activity_events_claim_idempotency_key'")
         backfill = body.index("INSERT INTO activity.event_idempotency")
         trigger = body.index("CREATE OR REPLACE TRIGGER")
-        assert lock < guard < backfill < body.index("END IF;") < trigger
+        assert lock < guard < backfill < body.index("END IF;", backfill) < trigger
+
+    def test_a_stamped_trigger_returns_before_the_lock(self) -> None:
+        body = self._trigger()
+        early = body.index("RETURN;")
+        assert "obj_description(oid, 'pg_trigger') = 'gm-trigger:" in body[:early]
+        assert early < body.index("LOCK TABLE")
+        assert "COMMENT ON TRIGGER activity_events_claim_idempotency_key ON activity.events IS 'gm-trigger:" in body
 
     def test_backfill_keeps_duplicates_and_keys_the_earliest(self) -> None:
         body = self._trigger()

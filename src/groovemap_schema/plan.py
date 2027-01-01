@@ -244,7 +244,9 @@ async def _run_guarded_block(cursor: Any, statement: str) -> tuple[str | None, s
                 return "writes", stopped[0]
             body = stopped[1]
             continue
-        await cursor.execute("RELEASE SAVEPOINT plan_probe")
+        # Rolled back, not released: RELEASE keeps the locks the block took (SHARE ROW EXCLUSIVE on a
+        # table it would have re-declared), and the plan would hold them until it ended.
+        await _rollback_to_savepoint(cursor)
         return None, None
     return "writes", None
 
