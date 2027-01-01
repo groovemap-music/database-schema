@@ -1585,7 +1585,9 @@ class TestNoopProbeScansEveryStatement:
         assert probed, "nothing is probed, so nothing is skipped"
         for name, statement in probed:
             text = str(statement)
-            assert len(re.findall(r"\bADD\s+COLUMN\b|\bCREATE\b", text, re.IGNORECASE)) == 1, name
+            # A declaration is one CREATE or ADD COLUMN, or the one column option `SET (n_distinct = ...)`.
+            declarations = len(re.findall(r"\bADD\s+COLUMN\b|\bCREATE\b|\bSET\s*\(\s*n_distinct\b", text, re.IGNORECASE))
+            assert declarations == 1, name
             assert not re.search(r"\bDROP\b|\bRENAME\b", text, re.IGNORECASE), name
             # The one DO block allowed is the extension-guarded trigram index, whose only effect is its CREATE INDEX.
             if re.match(r"\s*DO\s+\$", text, re.IGNORECASE):

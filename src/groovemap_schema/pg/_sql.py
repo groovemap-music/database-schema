@@ -24,6 +24,11 @@ def _trigger_marker(create: str) -> str:
     return "gm-trigger:" + hashlib.sha256(" ".join(create.split()).encode()).hexdigest()[:16]
 
 
+def _definition_marker(kind: str, create: str) -> str:
+    """Return the marker stored as a view's comment: a digest of its normalised CREATE text."""
+    return f"gm-{kind}:" + hashlib.sha256(" ".join(create.split()).encode()).hexdigest()[:16]
+
+
 def _guarded_triggers(relation: str, triggers: Iterable[tuple[str, str]], *, tag: str, lock_timeout: str | None = None) -> str:
     """Return a DO block that makes RELATION's triggers the wanted ones, replacing only those that differ.
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from groovemap_schema.pg._sql import _sql_literal, _trigger_marker
+
 
 # First-party activity (ADR 0010) — the append-only behavioural record.
 #
@@ -15,6 +17,50 @@ from __future__ import annotations
 #
 # Declared after the user-owned tables because `activity.user_subjects` and
 # `activity.consent_grants` reference `users(id)`.
+# The trigger's definition as the DO block below creates it; its digest is the stamp the block
+# compares, so a changed definition is re-applied and an unchanged one takes no lock.
+_CLAIM_TRIGGER_CREATE = """CREATE OR REPLACE TRIGGER activity_events_claim_idempotency_key
+                BEFORE INSERT ON activity.events
+                FOR EACH ROW EXECUTE FUNCTION activity.claim_idempotency_key()"""
+_CLAIM_TRIGGER_BLOCK = (
+    (
+        """
+        DO $claim_idempotency_key_trigger$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_trigger
+                WHERE tgrelid = 'activity.events'::regclass
+                  AND tgname = 'activity_events_claim_idempotency_key'
+                  AND NOT tgisinternal
+                  AND pg_catalog.obj_description(oid, 'pg_trigger') = __MARKER__
+            ) THEN
+                RETURN;
+            END IF;
+            LOCK TABLE activity.events IN SHARE ROW EXCLUSIVE MODE;
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_trigger
+                WHERE tgrelid = 'activity.events'::regclass
+                  AND tgname = 'activity_events_claim_idempotency_key'
+            ) THEN
+                INSERT INTO activity.event_idempotency (subject_id, idempotency_key, event_id, occurred_at, recorded_at)
+                SELECT DISTINCT ON (subject_id, idempotency_key)
+                       subject_id, idempotency_key, event_id, occurred_at, recorded_at
+                FROM activity.events
+                ORDER BY subject_id, idempotency_key, occurred_at, recorded_at, event_id
+                ON CONFLICT (subject_id, idempotency_key) DO NOTHING;
+            END IF;
+            __CREATE__;
+            COMMENT ON TRIGGER activity_events_claim_idempotency_key ON activity.events IS __MARKER__;
+        END
+        $claim_idempotency_key_trigger$
+        """
+    )
+    .replace("__CREATE__", _CLAIM_TRIGGER_CREATE)
+    .replace("__MARKER__", _sql_literal(_trigger_marker(_CLAIM_TRIGGER_CREATE)))
+)
+
 _ACTIVITY_STATEMENTS: list[tuple[str, str]] = [
     (
         "activity schema",
@@ -463,29 +509,7 @@ _ACTIVITY_STATEMENTS: list[tuple[str, str]] = [
     # gives each key to its earliest occurrence, the one a retry repeats.
     (
         "activity.events claim_idempotency_key trigger",
-        """
-        DO $claim_idempotency_key_trigger$
-        BEGIN
-            LOCK TABLE activity.events IN SHARE ROW EXCLUSIVE MODE;
-            IF NOT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_trigger
-                WHERE tgrelid = 'activity.events'::regclass
-                  AND tgname = 'activity_events_claim_idempotency_key'
-            ) THEN
-                INSERT INTO activity.event_idempotency (subject_id, idempotency_key, event_id, occurred_at, recorded_at)
-                SELECT DISTINCT ON (subject_id, idempotency_key)
-                       subject_id, idempotency_key, event_id, occurred_at, recorded_at
-                FROM activity.events
-                ORDER BY subject_id, idempotency_key, occurred_at, recorded_at, event_id
-                ON CONFLICT (subject_id, idempotency_key) DO NOTHING;
-            END IF;
-            CREATE OR REPLACE TRIGGER activity_events_claim_idempotency_key
-                BEFORE INSERT ON activity.events
-                FOR EACH ROW EXECUTE FUNCTION activity.claim_idempotency_key();
-        END
-        $claim_idempotency_key_trigger$
-        """,
+        _CLAIM_TRIGGER_BLOCK,
     ),
     # The erasure record.  `model_versions_before` names the model versions that
     # had already been trained when the erasure ran: deleting rows does not
