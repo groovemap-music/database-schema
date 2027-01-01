@@ -13,6 +13,7 @@ path, and applies them: `_schema_statements()` is the schema in its compatibilit
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -597,14 +598,18 @@ async def _extension_installed(cursor: Any, name: str) -> bool:
     return bool(row is not None and row[0])
 
 
-RETIRED_TABLE_STATEMENT_NAMES: dict[str, str] = {
-    "queue_metrics": "queue_metrics table retired",
-    "service_health_metrics": "service_health_metrics table retired",
-}
-_RETIRED_TABLE_COUNT_QUERIES: dict[str, str] = {
-    "queue_metrics": "SELECT count(*) FROM public.queue_metrics",
-    "service_health_metrics": "SELECT count(*) FROM public.service_health_metrics",
-}
+# A retirement is any `DROP TABLE IF EXISTS ...` in the statement list. The guard reads the statements'
+# shape, not a list of names, so the next retirement is guarded without anyone remembering to register it.
+_DROP_TABLE_RE = re.compile(r"^\s*DROP\s+TABLE\s+IF\s+EXISTS\s+(?P<tables>\w+(?:\.\w+)?(?:\s*,\s*\w+(?:\.\w+)?)*)\s*;?\s*$", re.IGNORECASE)
+
+
+def _dropped_tables(statement: Any) -> list[str]:
+    """Return the schema-qualified tables a plain `DROP TABLE IF EXISTS` statement drops, else an empty list."""
+    if not isinstance(statement, str) or not (match := _DROP_TABLE_RE.match(statement)):
+        return []
+    return [name if "." in name else f"public.{name}" for name in (part.strip() for part in match["tables"].split(","))]
+
+
 ALLOW_RETIRED_DROP_ENV = "POSTGRES_ALLOW_RETIRED_DROP"
 
 
@@ -618,32 +623,34 @@ async def _guard_retired_table_drops(
     runs before the drop and is logged at warning level so the deleted row count is on record.
     """
     refused: set[str] = set()
-    for table, statement_name in RETIRED_TABLE_STATEMENT_NAMES.items():
-        try:
-            await cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",))
-            row = await cursor.fetchone()
-            if not (row and row[0] is True):
+    for statement_name, statement in statements:
+        for qualified in _dropped_tables(statement):
+            table = qualified.removeprefix("public.")
+            try:
+                await cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (qualified,))
+                row = await cursor.fetchone()
+                if not (row and row[0] is True):
+                    continue
+                await cursor.execute(f"SELECT count(*) FROM {qualified}")  # noqa: S608 -- a name the statement list itself holds
+                count_row = await cursor.fetchone()
+                rows = int(count_row[0]) if count_row else 0
+            except Exception as error:
+                logger.error("❌ Schema: could not count rows in retired table %s (%s); not dropping it", table, error)
+                refused.add(statement_name)
                 continue
-            await cursor.execute(_RETIRED_TABLE_COUNT_QUERIES[table])
-            count_row = await cursor.fetchone()
-            rows = int(count_row[0]) if count_row else 0
-        except Exception as error:
-            logger.error("❌ Schema: could not count rows in retired table %s (%s); not dropping it", table, error)
-            refused.add(statement_name)
-            continue
-        if rows == 0:
-            continue
-        if allow_retired_drop:
-            logger.warning("⚠️ Schema: dropping retired table %s with %d row(s) (%s is set)", table, rows, ALLOW_RETIRED_DROP_ENV)
-        else:
-            logger.error(
-                "❌ Schema: retired table %s still holds %d row(s); not dropping it. Back it up or confirm "
-                "VictoriaMetrics holds the series, then re-run with %s=true to drop it.",
-                table,
-                rows,
-                ALLOW_RETIRED_DROP_ENV,
-            )
-            refused.add(statement_name)
+            if rows == 0:
+                continue
+            if allow_retired_drop:
+                logger.warning("⚠️ Schema: dropping retired table %s with %d row(s) (%s is set)", table, rows, ALLOW_RETIRED_DROP_ENV)
+            else:
+                logger.error(
+                    "❌ Schema: retired table %s still holds %d row(s); not dropping it. Back it up or confirm "
+                    "the rows can be rebuilt or are held elsewhere, then re-run with %s=true to drop it.",
+                    table,
+                    rows,
+                    ALLOW_RETIRED_DROP_ENV,
+                )
+                refused.add(statement_name)
     kept = [item for item in statements if item[0] not in refused]
     return kept, len(refused)
 

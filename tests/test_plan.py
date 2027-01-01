@@ -32,6 +32,11 @@ from groovemap_schema.postgres import _noop_probe, _schema_statements
         ("ALTER TABLE t DROP COLUMN c", "DROP"),
         ("ALTER TABLE t ADD COLUMN IF NOT EXISTS c int", None),
         ("DO $x$ BEGIN DROP VIEW v; END $x$", "DROP"),
+        # A trigger dropped only to be created again loses nothing; any other drop in the block still counts.
+        ("DO $x$ BEGIN DROP TRIGGER IF EXISTS t ON public.x; CREATE TRIGGER t AFTER INSERT ON public.x EXECUTE FUNCTION f(); END $x$", None),
+        ("DO $x$ BEGIN CREATE TRIGGER t AFTER TRUNCATE ON public.x FOR EACH STATEMENT EXECUTE FUNCTION f(); END $x$", None),
+        ("DO $x$ BEGIN DROP TRIGGER IF EXISTS t ON public.x; END $x$", "DROP"),
+        ("DO $x$ BEGIN DROP TRIGGER IF EXISTS t ON x; CREATE TRIGGER t AFTER INSERT ON x EXECUTE FUNCTION f(); DROP TABLE y; END $x$", "DROP"),
         ("DO $x$ BEGIN DELETE FROM t; END $x$", "DELETE"),
         ("DO $x$ BEGIN CREATE INDEX i ON t (c); END $x$", None),
         ("DO $x$ BEGIN -- DROP is only a comment\n NULL; END $x$", None),

@@ -150,3 +150,24 @@ async def test_the_plan_ends_holding_nothing_stronger_than_access_share(dbname: 
             modes = {row[0] for row in await cursor.fetchall()}
         await connection.rollback()
     assert modes <= {"AccessShareLock"}, modes
+
+
+@pytest.mark.parametrize(
+    ("table", "trigger"),
+    [
+        ("activity.events", "activity_events_reject_mutation"),
+        ("activity.events", "activity_events_claim_idempotency_key"),
+        ("public.provider_aliases", "identity_ledger_capture_insert"),
+    ],
+)
+async def test_a_trigger_disabled_by_hand_is_enabled_again_by_a_rerun(dbname: str, table: str, trigger: str) -> None:
+    """A stamp that matches is not enough: a disabled trigger is sent again, as `CREATE OR REPLACE` did."""
+    async with await psycopg.AsyncConnection.connect(**_params(dbname), autocommit=True) as conn:
+        await conn.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(sql.SQL(table), sql.Identifier(trigger)))
+    assert await create_postgres_schema(_Pool(dbname), lock_timeout_ms=2000, lock_attempts=1) == 0
+    async with await psycopg.AsyncConnection.connect(**_params(dbname), autocommit=True) as conn:
+        cursor = await conn.execute(
+            "SELECT tgenabled FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s AND NOT tgisinternal", (table, trigger)
+        )
+        row = await cursor.fetchone()
+    assert row is not None and row[0] in {"O", "A"}

@@ -93,8 +93,8 @@ exit status 3: the plan drops 1 object(s)
 | Exit status | Meaning |
 | --- | --- |
 | `0` | The plan drops nothing. Either nothing would be sent (the database is up to date) or it only adds |
-| `3` | The plan drops something: a `DROP`, or a migration block that contains one and whose guard finds work to do. Read the `!! DROP` lines before you run the upgrade |
-| `1` | The plan could not be made (the database is unreachable, or does not exist yet: the first real run creates it) |
+| `3` | The plan drops something: a `DROP`, or a migration block that contains one and whose guard finds work to do. Read the `!! DROP` lines before you run the upgrade. A trigger the plan only drops to create again is shown as `replace` and is not counted |
+| `1` | The plan could not be made (the database is unreachable, or does not exist yet: the first real run creates it), or the run would fail on column drift: a column whose type, nullability or default differs from the declaration. The plan lists each one |
 
 A script can gate on it: `database-schema --plan; [ $? -ne 3 ] || exit 1`. A retired table that still
 holds rows is shown as `BLOCKED`: a run refuses to drop it unless `POSTGRES_ALLOW_RETIRED_DROP=true`,
