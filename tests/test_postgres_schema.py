@@ -412,9 +412,9 @@ class TestCreatePostgresSchema:
             + len(_IDENTITY_LEDGER_STATEMENTS)
             # The applied-version table.
             + 1
-            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
-            # (False,) reads as absent, so no count query follows and both drops stay.
-            + 2
+            # The retired-table guard probes `to_regclass` once per DROP TABLE (three: two metrics tables and the ledger day rollup); the fixture's
+            # (False,) reads as absent, so no count query follows and every drop stays.
+            + 3
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles
@@ -475,9 +475,9 @@ class TestCreatePostgresSchema:
             + len(_IDENTITY_LEDGER_STATEMENTS)
             # The applied-version table.
             + 1
-            # The retired-table guard probes `to_regclass` once per retired table; the fixture's
-            # (False,) reads as absent, so no count query follows and both drops stay.
-            + 2
+            # The retired-table guard probes `to_regclass` once per DROP TABLE (three: two metrics tables and the ledger day rollup); the fixture's
+            # (False,) reads as absent, so no count query follows and every drop stays.
+            + 3
             # The SECURITY DEFINER EXECUTE sweep: one statement, last in `_schema_statements()`.
             + 1
             # `_apply_vector_schema` always probes pg_extension and pg_roles

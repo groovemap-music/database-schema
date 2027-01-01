@@ -33,6 +33,7 @@ _CLAIM_TRIGGER_BLOCK = (
                 WHERE tgrelid = 'activity.events'::regclass
                   AND tgname = 'activity_events_claim_idempotency_key'
                   AND NOT tgisinternal
+                  AND tgenabled IN ('O', 'A')
                   AND pg_catalog.obj_description(oid, 'pg_trigger') = __MARKER__
             ) THEN
                 RETURN;

@@ -43,7 +43,7 @@ def _guard_cursor(rows: dict[str, int | None]) -> Any:
             state["kind"] = "count"
 
     async def fetchone() -> tuple[Any, ...]:
-        count = rows[state["table"]]
+        count = rows.get(state["table"])
         return (count is not None,) if state["kind"] == "exists" else (count,)
 
     cursor.execute = AsyncMock(side_effect=execute)
@@ -91,3 +91,38 @@ async def test_empty_and_absent_retired_tables_drop_as_before() -> None:
 
     assert refused == 0
     assert kept == statements
+
+
+def test_every_drop_table_statement_is_seen_by_the_guard() -> None:
+    """The guard reads a statement's shape: any plain `DROP TABLE IF EXISTS` in the list is guarded, named or not."""
+    from groovemap_schema.postgres import _dropped_tables
+
+    dropped = {
+        name: _dropped_tables(statement)
+        for name, statement in _schema_statements()
+        if isinstance(statement, str) and "DROP TABLE" in statement.upper()
+    }
+    plain = {name: tables for name, tables in dropped.items() if tables}
+    assert plain["queue_metrics table retired"] == ["public.queue_metrics"]
+    assert plain["identity_ledger_work_summary_day table retired"] == ["public.identity_ledger_work_summary_day"]
+    # A statement that drops a table but the guard cannot read would be unguarded: there must be none.
+    unread = [name for name, tables in dropped.items() if not tables and _is_bare_drop(dict(_schema_statements())[name])]
+    assert unread == []
+
+
+def _is_bare_drop(statement: Any) -> bool:
+    return str(statement).lstrip().upper().startswith("DROP TABLE")
+
+
+@pytest.mark.asyncio
+async def test_a_retired_table_not_on_any_list_is_guarded() -> None:
+    """A table nobody registered is refused while it holds rows: the guard has no list of names."""
+    cursor = _guard_cursor({"next_retirement": 7, "identity_ledger_work_summary_day": 400})
+    statements = [("next table retired", "DROP TABLE IF EXISTS public.next_retirement"), *_schema_statements()]
+
+    kept, refused = await _guard_retired_table_drops(cursor, statements, allow_retired_drop=False)
+
+    names = [name for name, _statement in kept]
+    assert "next table retired" not in names
+    assert "identity_ledger_work_summary_day table retired" not in names
+    assert refused == 2

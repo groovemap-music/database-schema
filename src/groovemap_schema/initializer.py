@@ -36,7 +36,7 @@ from psycopg import sql
 
 from groovemap_schema import __version__
 from groovemap_schema.neo4j import create_neo4j_schema
-from groovemap_schema.plan import PLAN_EXIT_DROPS, SchemaPlan, plan_postgres_schema, render_plan
+from groovemap_schema.plan import PLAN_EXIT_DROPS, PLAN_EXIT_FAILS, SchemaPlan, plan_postgres_schema, planned_drift, render_plan
 from groovemap_schema.postgres import ALLOW_RETIRED_DROP_ENV, EMBEDDING_PIPELINE_ROLE, VECTOR_EXTENSION, create_postgres_schema
 
 
@@ -391,11 +391,13 @@ async def _plan_postgres(params: dict[str, Any]) -> SchemaPlan:
         await connection.set_read_only(True)
         try:
             async with connection.cursor() as cursor:
-                return await plan_postgres_schema(
+                plan = await plan_postgres_schema(
                     cursor,
                     preprovisioned=_preprovisioned_enabled(),
                     allow_retired_drop=_allow_retired_drop_enabled(),
                 )
+                plan.drift = await planned_drift(cursor, plan)
+                return plan
         finally:
             await connection.rollback()
 
@@ -415,6 +417,8 @@ async def plan_main() -> int:
         print(f"{SERVICE_NAME}: cannot plan: {error}", file=sys.stderr)  # noqa: T201 -- the plan is this command's output
         return 1
     print(render_plan(plan, database=POSTGRES_DATABASE))  # noqa: T201 -- the plan is this command's output
+    if plan.drift:
+        return PLAN_EXIT_FAILS
     return PLAN_EXIT_DROPS if plan.drops else 0
 
 
@@ -502,7 +506,7 @@ def cli(argv: list[str] | None = None) -> NoReturn:
         help=(
             "connect to PostgreSQL read-only, print the statements the next run would send in order with every "
             "DROP marked, and exit without writing. Exit status 0: nothing is dropped; "
-            f"{PLAN_EXIT_DROPS}: the plan drops something; 1: the plan could not be made. Neo4j is not planned"
+            f"{PLAN_EXIT_DROPS}: the plan drops something; 1: the plan could not be made, or the run would fail on column drift. Neo4j is not planned"
         ),
     )
     args = parser.parse_args(argv)

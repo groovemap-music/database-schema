@@ -42,7 +42,7 @@ def _texts_digest(texts: Iterable[str]) -> str:
 _PAIR_LISTS: list[tuple[str, Callable[[], list[tuple[str, str]]], int, str]] = [
     # 500 at the split; epic gm-database-schema-7efm adds 16: the MusicBrainz entity tables' four
     # dump_version columns (ye1n), and four mbid-keyed seen lists with their _stale and _shadow (6w1k).
-    ("_schema_statements()", lambda: list(postgres._schema_statements()), 516, "cda3ffda48b4ac44ac8572022367178ce2dbd1d82fbcdbf67da65fc4e06ead03"),
+    ("_schema_statements()", lambda: list(postgres._schema_statements()), 516, "aba9613e14587a05768c2df897060d04b82f248760766cfc0694f3c2dcaa015b"),
     ("_VECTOR_SCHEMA_STATEMENTS", lambda: postgres._VECTOR_SCHEMA_STATEMENTS, 3, "4b2f0f5ce62282e12ccde9a6282034ffa6c478e4373c78ebf8040fdb1978820c"),
     ("_PIPELINE_ROLE_STATEMENTS", lambda: postgres._PIPELINE_ROLE_STATEMENTS, 5, "3423e4d93dda0935085751edae5d18847a561736f0ffd9e4f7f4cec12f4e192b"),
     (
@@ -97,7 +97,7 @@ def test_trigger_markers_are_unchanged() -> None:
     """Every `gm-trigger:` marker the schema stamps, so a reapply finds the comments it left.
 
     34 since gm-database-schema-j748: the claim-idempotency trigger's block now stamps one too.
-    The statement list's digest moved with that block; no other statement text changed.
+    The statement list's digest moved with that block, and again (gm-database-schema-m7u9) when its early return began to require an enabled trigger; the markers did not move.
     """
     markers = sorted(set(re.findall(r"gm-trigger:[0-9a-f]{16}", "".join(sql for _name, sql in postgres._schema_statements()))))
     assert len(markers) == 34

@@ -200,3 +200,65 @@ async def test_cli_exit_status_gates_on_drops(database: str, monkeypatch: pytest
     out = capsys.readouterr().out
     assert "[!! DROP] idx_artists_hash" in out
     assert "DROP INDEX IF EXISTS public.idx_artists_hash" in out
+
+
+async def test_a_trigger_the_run_recreates_is_a_replace_not_a_drop(database: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The routine upgrade recreates capture triggers; that loses nothing, so it must not gate a script."""
+    monkeypatch.setattr(initializer, "POSTGRES_DATABASE", database)
+    await _run(database, _schema_statements())
+    async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:
+        await connection.execute("COMMENT ON TRIGGER identity_ledger_capture_insert ON public.provider_aliases IS NULL")
+    plan = await _plan(database)
+    assert plan.drops == []
+    replaced = [item for item in plan.statements if item.replaces]
+    assert replaced
+    assert all("DROP TRIGGER" in item.statement for item in replaced)
+    assert await initializer.plan_main() == 0
+
+
+async def test_column_drift_fails_the_plan_as_it_fails_the_run(
+    database: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(initializer, "POSTGRES_DATABASE", database)
+    assert (await _plan(database)).drift == []  # a database with nothing in it: the run creates every column
+    await _run(database, _schema_statements())
+    assert await initializer.plan_main() == 0
+    capsys.readouterr()
+    async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:
+        await connection.execute("ALTER TABLE public.users ALTER COLUMN email TYPE text")
+    plan = await _plan(database)
+    assert any(line.startswith("public.users.email: type is text") for line in plan.drift)
+    assert await initializer.plan_main() == 1
+    assert "schema drift: public.users.email" in capsys.readouterr().out
+
+
+# The old shape of a column one of the migrations repairs: the statements, put back the way an older release left it.
+_OLD_SHAPES = {
+    "type": (
+        "DROP VIEW IF EXISTS graph.mb_artist CASCADE",
+        "ALTER TABLE musicbrainz.artists ALTER COLUMN discogs_artist_id TYPE integer",
+    ),
+    "drop not null": ("ALTER TABLE insights.data_completeness ALTER COLUMN completeness_pct SET NOT NULL",),
+    "set not null": ("ALTER TABLE graph.person ADD PRIMARY KEY (name)",),
+}
+
+
+@pytest.mark.parametrize("kind", list(_OLD_SHAPES))
+async def test_drift_a_listed_migration_repairs_is_not_reported_and_the_run_succeeds(database: str, kind: str) -> None:
+    """A plan that lists the migration must not also say the run would fail on the column it changes."""
+    await _run(database, _schema_statements())
+    async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:
+        for statement in _OLD_SHAPES[kind]:
+            await connection.execute(statement)
+        # Drift nobody repairs, on the same database: it must still be reported.
+        await connection.execute("ALTER TABLE public.users ALTER COLUMN email TYPE text")
+    plan = await _plan(database)
+    fragment = {"type": "TYPE BIGINT", "drop not null": "DROP NOT NULL", "set not null": "SET NOT NULL"}[kind]
+    assert any(fragment in item.statement for item in plan.statements), kind
+    assert [line.split(":")[0] for line in plan.drift] == ["public.users.email"]
+
+    async with await psycopg.AsyncConnection.connect(**_params(database), autocommit=True) as connection:
+        await connection.execute("ALTER TABLE public.users ALTER COLUMN email TYPE character varying(255)")
+    assert (await _plan(database)).drift == []
+    await _run(database, _schema_statements())
+    assert (await _plan(database)).drift == []

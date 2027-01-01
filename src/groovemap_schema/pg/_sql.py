@@ -60,7 +60,8 @@ BEGIN
     WHERE NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_trigger AS existing
         WHERE existing.tgrelid = {_sql_literal(relation)}::pg_catalog.regclass AND existing.tgname = wanted.name
-          AND NOT existing.tgisinternal AND pg_catalog.obj_description(existing.oid, 'pg_trigger') = wanted.marker
+          AND NOT existing.tgisinternal AND existing.tgenabled IN ('O', 'A')
+          AND pg_catalog.obj_description(existing.oid, 'pg_trigger') = wanted.marker
     );
     IF stale IS NULL THEN
         RETURN;

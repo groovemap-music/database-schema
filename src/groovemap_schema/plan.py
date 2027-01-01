@@ -29,10 +29,19 @@ from typing import TYPE_CHECKING, Any
 
 import psycopg
 
+from groovemap_schema.declared_columns import (
+    compare_columns,
+    is_newer,
+    load_declared_columns,
+    read_catalog_columns,
+    read_installed_extensions,
+)
 from groovemap_schema.postgres import (
     _PREPROVISIONED_EXTENSION_STATEMENT_NAMES,
     _guard_retired_table_drops,
     _noop_probe,
+    _package_version,
+    _read_newest_applied_version,
     _schema_statements,
 )
 
@@ -44,6 +53,8 @@ if TYPE_CHECKING:
 # dropped (either nothing at all would be sent, or only additions), one is any failure. Two is
 # argparse's, so it is not used.
 PLAN_EXIT_DROPS = 3
+# Exit status of `--plan` when it could not be made, or when the run would fail on column drift.
+PLAN_EXIT_FAILS = 1
 
 _READ_ONLY_SQLSTATE = "25006"
 
@@ -61,6 +72,10 @@ _DROP_RELATION_RE = re.compile(
 _SQL_COMMENT_RE = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 _LEADING_VERB_RE = re.compile(r"^\s*(\w+)")
 _DESTRUCTIVE_TOKEN_RE = re.compile(r"\b(DROP|TRUNCATE|DELETE\s+FROM)\b", re.IGNORECASE)
+# A trigger is replaced by dropping it and creating it again in the same block: no data is involved.
+_DROP_TRIGGER_RE = re.compile(r"\bDROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?(?P<name>\w+)\s+ON\s+[\w.]+\s*;?", re.IGNORECASE)
+_CREATE_TRIGGER_STATEMENT_RE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\b[^;]*;?", re.IGNORECASE)
+_CREATE_TRIGGER_RE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?TRIGGER\s+(?P<name>\w+)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -75,6 +90,8 @@ class PlannedStatement:
     reason: str = ""
     # True when the initializer would refuse it (a retired table that still holds rows).
     blocked: bool = False
+    # True when it drops a trigger only to create it again. Nothing is lost, so it is not a drop.
+    replaces: bool = False
 
 
 @dataclass
@@ -85,6 +102,8 @@ class SchemaPlan:
     total: int = 0
     already_present: int = 0
     redeclared: int = 0
+    # Differences between the declared columns and the catalog that the run would end on (and exit 1).
+    drift: list[str] = field(default_factory=list)
 
     @property
     def drops(self) -> list[PlannedStatement]:
@@ -110,9 +129,26 @@ def destructive_keyword(statement: str) -> str | None:
     first = verb.group(1).upper() if verb else ""
     if first in {"DROP", "TRUNCATE", "DELETE"}:
         return first
-    if first in {"DO", "ALTER"} and (token := _DESTRUCTIVE_TOKEN_RE.search(text)):
+    if first in {"DO", "ALTER"} and (token := _DESTRUCTIVE_TOKEN_RE.search(_without_replaced_triggers(text))):
         return token.group(1).split()[0].upper()
     return None
+
+
+def _recreated_triggers(text: str) -> set[str]:
+    """Return the names of triggers the text both drops and creates again."""
+    created = {match["name"].lower() for match in _CREATE_TRIGGER_RE.finditer(text)}
+    return {match["name"].lower() for match in _DROP_TRIGGER_RE.finditer(text)} & created
+
+
+def _without_replaced_triggers(text: str) -> str:
+    """Return TEXT without the `DROP TRIGGER` of a trigger it creates again, and without the trigger definitions.
+
+    That drop loses no data, and defining a trigger runs nothing, whatever its event says
+    (`AFTER TRUNCATE` is not a truncate).
+    """
+    recreated = _recreated_triggers(text)
+    text = _DROP_TRIGGER_RE.sub(lambda match: " " if match["name"].lower() in recreated else match.group(0), text)
+    return _CREATE_TRIGGER_STATEMENT_RE.sub(" ", text)
 
 
 _DO_BLOCK_RE = re.compile(r"^\s*DO\b", re.IGNORECASE)
@@ -314,9 +350,64 @@ async def plan_postgres_schema(
                 destructive=destructive,
                 reason=reason,
                 blocked=refused,
+                replaces=destructive is None and bool(_recreated_triggers(_SQL_COMMENT_RE.sub(" ", text))),
             )
         )
     return plan
+
+
+async def planned_drift(cursor: Any, plan: SchemaPlan | None = None) -> list[str]:
+    """Return the declared-column differences the run would fail on; the check only reads the catalog.
+
+    A missing table or column is left out: the statements the plan lists create it, and a run checks the
+    columns after them. A database a newer package already applied is left out too: its drift is only
+    a warning in a run. So is a column one of the listed statements changes (`ALTER COLUMN ... TYPE`,
+    `SET NOT NULL`, `DROP NOT NULL`, `SET DEFAULT`, `DROP DEFAULT`, found in the statements' own text,
+    inside a migration block too): the run repairs it, so only drift nothing in the plan repairs is reported.
+    """
+    # A failed read aborts the transaction, so each read has its own savepoint: a database with no version
+    # table yet (a release before it, or a new one) has nothing applied, and is checked all the same.
+    await cursor.execute("SAVEPOINT plan_probe")
+    newest = await _read_newest_applied_version(cursor)
+    if newest is None:
+        await _rollback_to_savepoint(cursor)
+    else:
+        await cursor.execute("RELEASE SAVEPOINT plan_probe")
+    if newest is not None and is_newer(newest, _package_version()):
+        return []
+    declared = load_declared_columns()
+    await cursor.execute("SAVEPOINT plan_probe")
+    try:
+        catalog = await read_catalog_columns(cursor, sorted({name.split(".", 1)[0] for name in declared}))
+        installed = await read_installed_extensions(cursor)
+    except psycopg.Error:
+        await _rollback_to_savepoint(cursor)
+        return []
+    await cursor.execute("RELEASE SAVEPOINT plan_probe")
+    mismatches, _undeclared = compare_columns(declared, catalog, installed)
+    repaired = _columns_altered_by(plan.statements) if plan is not None else set()
+    return [
+        str(drift)
+        for drift in mismatches
+        if drift.problem not in {"table is missing", "column is missing"} and (drift.relation, drift.column) not in repaired
+    ]
+
+
+_ALTER_COLUMN_RE = re.compile(
+    r"\bALTER\s+TABLE\s+(?:ONLY\s+)?(?P<table>[\w.]+)\s+ALTER\s+COLUMN\s+(?P<column>\w+)\s+"
+    r"(?:(?:SET\s+DATA\s+)?TYPE|SET\s+NOT\s+NULL|DROP\s+NOT\s+NULL|SET\s+DEFAULT|DROP\s+DEFAULT)\b",
+    re.IGNORECASE,
+)
+
+
+def _columns_altered_by(statements: Iterable[PlannedStatement]) -> set[tuple[str, str | None]]:
+    """Return the (relation, column) pairs that the listed statements change, read from their text."""
+    altered: set[tuple[str, str | None]] = set()
+    for item in statements:
+        for match in _ALTER_COLUMN_RE.finditer(_SQL_COMMENT_RE.sub(" ", item.statement)):
+            table = match["table"].lower()
+            altered.add((table if "." in table else f"public.{table}", match["column"].lower()))
+    return altered
 
 
 def _one_line(statement: str, limit: int = 100) -> str:
@@ -332,6 +423,8 @@ def render_plan(plan: SchemaPlan, *, database: str) -> str:
             marker = "BLOCKED"
         elif item.destructive:
             marker = f"!! {item.destructive}"
+        elif item.replaces:
+            marker = "replace"
         else:
             marker = "   add"
         lines.append(f"{number:>4}. [{marker}] {item.name}")
@@ -349,6 +442,10 @@ def render_plan(plan: SchemaPlan, *, database: str) -> str:
         f"{plan.already_present} already present; {plan.redeclared} re-declaration(s) (CREATE OR REPLACE, GRANT, ...) "
         f"re-sent on every run and not listed; {plan.total} statement(s) in all"
     )
-    if drops:
+    if plan.drift:
+        lines.append("")
+        lines.extend(f"schema drift: {drift}" for drift in plan.drift)
+        lines.append(f"exit status {PLAN_EXIT_FAILS}: the run would fail on {len(plan.drift)} column drift(s) the statements do not repair")
+    elif drops:
         lines.append(f"exit status {PLAN_EXIT_DROPS}: the plan drops {len(drops)} object(s)")
     return "\n".join(lines)

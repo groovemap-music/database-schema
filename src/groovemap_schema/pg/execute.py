@@ -126,7 +126,7 @@ _N_DISTINCT_RE = re.compile(
 _VIEW_MARKER_QUERY = "SELECT pg_catalog.obj_description(pg_catalog.to_regclass(%s), 'pg_class') = %s"
 _TRIGGER_MARKER_QUERY = (
     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = pg_catalog.to_regclass(%s) AND tgname = %s "
-    "AND NOT tgisinternal AND pg_catalog.obj_description(oid, 'pg_trigger') = %s)"
+    "AND NOT tgisinternal AND tgenabled IN ('O', 'A') AND pg_catalog.obj_description(oid, 'pg_trigger') = %s)"
 )
 _ATTRIBUTE_OPTION_QUERY = (
     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass(%s) "

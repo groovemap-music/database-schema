@@ -13,7 +13,7 @@ services.
 | `POSTGRES_DATABASE` | `groovemap` | Database to create and initialize |
 | `POSTGRES_USERNAME` | `groovemap` | PostgreSQL user |
 | `POSTGRES_PASSWORD` | required | PostgreSQL password. The built-in `groovemap` is refused unless `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` is enabled. `--plan` does not check it |
-| `POSTGRES_ALLOW_RETIRED_DROP` | `false` | `true` lets the initializer drop a retired table (`queue_metrics`, `service_health_metrics`) that still holds rows; otherwise it refuses, logs the row count and exits nonzero. Back the table up first |
+| `POSTGRES_ALLOW_RETIRED_DROP` | `false` | `true` lets the initializer drop a retired table (any `DROP TABLE IF EXISTS` in the schema, today `queue_metrics`, `service_health_metrics` and `identity_ledger_work_summary_day`) that still holds rows; otherwise it refuses, logs the row count and exits nonzero. Back the table up first |
 | `POSTGRES_PREPROVISIONED` | `false` | `true` selects pre-provisioned mode: verify an operator-provisioned database instead of creating one (see [Pre-provisioned PostgreSQL](#pre-provisioned-postgresql)) |
 | `NEO4J_HOST` | required | Neo4j hostname or full connection URI. A run refuses to start without it |
 | `NEO4J_PORT` | `7687` | Bolt port when the host is not a full URI |

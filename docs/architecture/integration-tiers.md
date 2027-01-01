@@ -70,6 +70,23 @@ The full tier runs the `neo4j_only` tests too. The recipe is not the merge gate:
 and pgvector scenarios, including `artist_embeddings` and the HNSW builds, run only in
 `just test-integration`, so a change still needs that tier to pass where the network is reachable.
 
+## Recorded runs
+
+"A rerun of the Neo4j and pgvector statements is safe" rests on two things a reader can open: the
+statements themselves and a dated run of the tier that applies them twice. The statements are
+additive only: 45 Neo4j statements, all `CREATE ... IF NOT EXISTS`, and the vector statements hold
+no `DROP`, `DELETE` or `TRUNCATE`. The tier checks the second pass against the first.
+
+| Date | Commit | Tier | Result | Where |
+| --- | --- | --- | --- | --- |
+| 2026-12-31 | `b81647d` plus gm-database-schema-m7u9 | the PostgreSQL-only files of `tests/integration` (rerun takes no lock, plan, trigger guard, declared columns, unread index drops) on `postgres:19-alpine`, no pgvector | 32 passed | a throwaway container, removed afterwards |
+| 2026-12-31 | `b81647d` | `just test-integration`: PostgreSQL 19 with pgvector, and Neo4j (19:51 to 20:02 Pacific) | 288 passed in 602.57 s | [CI run 53084581068](https://github.com/groovemap-music/database-schema/actions/runs/53084581068) |
+
+The last row is the proof for the Neo4j and pgvector reruns: the full tier, on a commit whose statements
+are the ones this document describes, with nothing deselected. The first row was made on a machine that
+held neither the pinned Neo4j image nor the pgvector build, so it covers only the PostgreSQL-only files.
+A release adds its own row, copied from the CI run for the release commit.
+
 ## Upgrade note: the move to PostgreSQL 19 GA
 
 PostgreSQL 19 reached general availability, which was the exit condition of the advisory beta
