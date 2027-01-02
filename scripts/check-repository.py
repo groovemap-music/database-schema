@@ -173,8 +173,8 @@ for forbidden in (
     require(forbidden not in ci.lower(), f"CI retains obsolete private-library credential configuration: {forbidden}")
 ci_jobs = ci.split("jobs:\n", 1)[1]
 require(
-    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required", "automation-pin"],
-    "CI must expose exactly the required caller job and the caller-owned automation-pin job: there is one integration tier and it blocks",
+    re.findall(r"^  ([a-zA-Z0-9_-]+):\s*$", ci_jobs, re.MULTILINE) == ["required", "automation-pin", "postgres-minimum"],
+    "CI must expose exactly the required caller job and the caller-owned automation-pin job and the postgres-minimum job: the PostgreSQL 19 tier is the only gate inside the required job and it blocks",
 )
 require(
     "integration-command: just test-integration\n" in ci_jobs,
@@ -183,7 +183,7 @@ require(
 # The caller-owned pin check: a plain runs-on job beside the reusable one, never inside it and never
 # routed through check-command or setup-command, because the pinned reusable workflow decides
 # whether those run. Its code is this repository's own, so a pull request cannot swap it by changing the pin.
-pin_job = ci_jobs.split("\n  automation-pin:\n", 1)[1]
+pin_job = ci_jobs.split("\n  automation-pin:\n", 1)[1].split("\n  postgres-minimum:\n", 1)[0]
 for fragment in (
     "    name: Automation pin\n",
     "    runs-on: ubuntu-24.04\n",
@@ -272,6 +272,13 @@ for name, text in (("Justfile", justfile), ("ci.yml", ci)):
 for name, text in (("Justfile", justfile), ("ci.yml", ci), ("test-integration.sh", integration_script)):
     for retired in ("19beta", "test-integration-pg19", "postgres:18"):
         require(retired not in text, f"{name} retains the retired integration tiers: {retired}")
+# The one PostgreSQL 18 run is the supported-minimum job, and it uses only this digest-pinned image.
+minimum_script = (ROOT / "scripts/test-minimum-postgres.sh").read_text()
+require(
+    "postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2" in minimum_script,
+    "the supported-minimum script must run the digest-pinned postgres:18-alpine image",
+)
+require("test-integration-minimum" in justfile and "just test-integration-minimum" in ci, "CI must run the supported-minimum job")
 require(
     "async def test_the_integration_engine_is_postgresql_19_with_pgvector()"
     in (ROOT / "tests/integration/test_real_schema_idempotence.py").read_text(),

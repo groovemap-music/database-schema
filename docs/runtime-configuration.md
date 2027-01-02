@@ -118,10 +118,9 @@ instead of step 2's `OWNER`.
 
 ### Required PostgreSQL version
 
-PostgreSQL **18** or newer by construction: the schema uses the built-in `uuidv7()` introduced in 18.
-Only PostgreSQL 19.0 with pgvector 0.8.7 is tested; no tier runs PostgreSQL 18, so 18 is declared, not
-verified (see [integration tiers](architecture/integration-tiers.md#integration-tiers)). On PostgreSQL 18,
-apply the schema to a scratch database first.
+PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18. The required
+integration tier runs PostgreSQL 19.0 with pgvector 0.8.7, and a second CI job applies the schema twice
+to PostgreSQL 18 without pgvector (see [integration tiers](architecture/integration-tiers.md#the-supported-minimum-postgresql-18-without-pgvector)).
 
 ### Connection budget
 

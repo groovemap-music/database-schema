@@ -42,6 +42,7 @@ REPOSITORY_EXTENSIONS = {
     "repository-check",
     "sdist-check",
     "test-integration",
+    "test-integration-minimum",
     "test-integration-neo4j",
 }
 
