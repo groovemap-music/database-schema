@@ -48,7 +48,7 @@ the shortest path and not one hop too long.
 | `bench/verify_document.py` | Fails if the document's cross-mode tables have drifted from the results. Run by `./run.sh --verify`. |
 | `infra/` | Terraform for IBM Cloud VPC. Two instances on one profile, SSH restricted to the driver. |
 | `cloud/` | What runs ON an instance: common bootstrap, then one bootstrap per engine. |
-| `results/` | The captured evidence, kept. See [`results/README.md`](results/README.md). |
+| `results/` | The captured evidence: reports, verdicts, calibrations and the three single-statement captures. The raw per-iteration JSON and the plan captures were removed; the last commit that holds them is `cd6a9c2`, and `bench/report.py`, `bench/document.py` and `./run.sh --verify` need them back (see [`results/README.md`](results/README.md#removed-raw-output)). |
 
 ## Where the harness shape comes from
 

@@ -72,8 +72,7 @@ Nothing in the comparison is skipped. If PostgreSQL 18 prints a key or index def
 The script runs on another image already on the machine with `POSTGRES_MINIMUM_IMAGE` and
 `POSTGRES_MINIMUM_MAJOR` changed together and `INTEGRATION_PULL=never`, which is how it is proved on a
 workstation that holds only `postgres:19-alpine`. **That proves the script and the tests, not PostgreSQL 18.**
-The first run on PostgreSQL 18 is CI's. Make `PostgreSQL 18 minimum` a required status check in the
-repository ruleset.
+The first run on PostgreSQL 18 is CI's.
 
 ## Running the Neo4j half alone
 

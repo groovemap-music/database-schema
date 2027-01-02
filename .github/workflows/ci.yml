@@ -50,8 +50,7 @@ jobs:
 
   # The supported minimum, beside the PostgreSQL 19 tier the reusable job runs: the schema is applied
   # twice to the digest-pinned official PostgreSQL 18 image, which has no pgvector, and compared with
-  # its declaration. The script fails if the server is not the version it expects. Make
-  # "PostgreSQL 18 minimum" a required status check in the repository ruleset, beside the others.
+  # its declaration. The script fails if the server is not the version it expects.
   postgres-minimum:
     name: PostgreSQL 18 minimum
     runs-on: ubuntu-24.04

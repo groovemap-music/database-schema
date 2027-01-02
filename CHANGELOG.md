@@ -256,7 +256,7 @@ Deploy this before discogs-sql-loader and musicbrainz-sql-loader: both write `lo
 
 ### Deploy order with catalog-api
 
-This release goes on Production at the reset, on a fresh database. Documented orders for the changes it carries:
+This release goes to production at the reset, on a fresh database. Documented orders for the changes it carries:
 
 1. `catalog-api` first: the release that drops the `relkind = 'm'` filter from its two Identity Ledger freshness statements and also requires the state row. The ledger tables were materialized views through v0.6.3 and are plain tables now.
 2. This schema, applied by the initializer. Every change is additive or guarded, and nothing else reads the new columns.

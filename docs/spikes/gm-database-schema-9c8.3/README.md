@@ -28,7 +28,7 @@ and the search algorithms.
 | `run-neo4j.sh` | Builds the Neo4j baseline and measures `shortestPath` and the explore traversal, keeping every `PROFILE`. |
 | `explain-postgres.sh` | Captures the plans behind the timings: `EXPLAIN (ANALYZE, BUFFERS)` for the recursive CTE, and `auto_explain` with `log_nested_statements` for the per-level expansion inside the PL/pgSQL searches. |
 | `summarize.sh` | Collapses a results directory into the medians the spike document reports. |
-| `results/` | The captured evidence, kept. See [`results/README.md`](results/README.md). |
+| `results/` | The captured evidence, less the raw plan and profile captures (last held by `cd6a9c2`). See [`results/README.md`](results/README.md). |
 | `queries/p1-naive-recursive-cte.sql` | `shortestPath` translated literally into `WITH RECURSIVE`. |
 | `queries/p2-shortest-uni.sql`, `p3-shortest-bi.sql`, `p5-traverse.sql` | Call sites for the three searches in `bfs.sql`. |
 | `queries/shortest-path.cypher`, `explore-traversal.cypher` | `find_shortest_path` and `get_explore_traversal`, verbatim from catalog-api, with the two values those functions interpolate left as template slots. |
