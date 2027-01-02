@@ -205,6 +205,9 @@
       "keys": ["PRIMARY KEY (name)"],
       "indexes": {
         "genre_name_trgm": "graph.genre USING gin (name gin_trgm_ops)"
+      },
+      "index_extensions": {
+        "genre_name_trgm": "pg_trgm"
       }
     },
     "graph.genre_stats": {
@@ -381,6 +384,9 @@
       "keys": ["PRIMARY KEY (name)"],
       "indexes": {
         "style_name_trgm": "graph.style USING gin (name gin_trgm_ops)"
+      },
+      "index_extensions": {
+        "style_name_trgm": "pg_trgm"
       }
     },
     "graph.style_stats": {

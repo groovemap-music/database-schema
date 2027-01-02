@@ -36,6 +36,7 @@ from psycopg import sql
 from groovemap_schema import __version__, initializer
 from groovemap_schema.declared_columns import (
     DeclaredRelation,
+    index_extensions,
     load_declared_columns,
     parse_declared_columns,
     read_catalog_shape,
@@ -123,6 +124,7 @@ async def _built_catalog(name: str) -> tuple[dict[str, DeclaredRelation], set[st
             VECTOR_EXTENSION if relation in VECTOR_GATED else None,
             tuple(sorted(keys.get(relation, []))),
             dict(sorted(indexes.get(relation, {}).items())),
+            index_extensions(indexes.get(relation, {})) or None,
         )
         for relation, columns in catalog.items()
     }
@@ -156,6 +158,9 @@ async def test_a_fresh_apply_builds_exactly_the_declared_columns(dbname: str) ->
         if relation.keys is not None:  # a pgvector-gated table's keys and indexes wait for a regeneration on an engine that builds it
             assert built[name].keys == relation.keys, f"{name}: built and declared keys differ; regenerate declared_columns.json"
             assert built[name].indexes == relation.indexes, f"{name}: built and declared indexes differ; regenerate declared_columns.json"
+            assert built[name].index_extensions == relation.index_extensions, (
+                f"{name}: the extensions its indexes need differ; regenerate declared_columns.json"
+            )
 
 
 async def test_hand_altered_columns_fail_the_rerun_and_each_is_named(dbname: str, caplog: pytest.LogCaptureFixture) -> None:

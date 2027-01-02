@@ -10,7 +10,9 @@ What exit 0 covers on PostgreSQL, beyond the statements having run: each declare
 types, nullability and defaults; each declared primary, unique and foreign key is present (compared by kind and columns,
 not by constraint name, `ON DELETE` action or deferrability); and each declared index is present under its name with its
 declared definition (method, columns, expressions, predicate, uniqueness). A dropped index is rebuilt by the run itself
-before the check. What it does **not** cover: check and exclusion constraints (the statements re-send those), triggers and
+before the check. An index whose definition needs an extension the database lacks (the trigram indexes on
+`graph.genre` and `graph.style` without `pg_trgm`) is skipped by the run on purpose, so it is expected only while that
+extension is installed; with it installed, a missing one fails. What it does **not** cover: check and exclusion constraints (the statements re-send those), triggers and
 functions (re-sent, and a disabled trigger is enabled again), grants, table storage options, a key or index the schema
 does not declare (never a failure: an addition by you or by a newer release stays), the tables only a server with pgvector
 builds (their keys and indexes wait for a snapshot regenerated on such a server), and everything in Neo4j, where the run
