@@ -47,7 +47,7 @@ the table) until the rebuild finishes, so take the route out of use, or accept t
 The statements are `IF NOT EXISTS`, so the initializer restores them.
 
 Upgrade path: additive. `ADD COLUMN IF NOT EXISTS` of a nullable column with no default is a metadata-only change,
-and the GIN indexes are `CREATE INDEX IF NOT EXISTS` on a table that is empty on lux, so the change is instant and
+and the GIN indexes are `CREATE INDEX IF NOT EXISTS` on a table that is empty on production, so the change is instant and
 safe to apply twice. On a populated table the GIN builds take a write lock for their duration; build them first
 with `CREATE INDEX CONCURRENTLY` and the same definition and the initializer then skips them. Rollback is `DROP
 INDEX` for the two indexes and `ALTER TABLE ... DROP COLUMN` for the two columns; nothing else reads them.
@@ -90,7 +90,7 @@ Two indexes are added, both `CREATE INDEX IF NOT EXISTS`, additive, and safe to 
 
 Upgrade path: the initializer runs the same statements on a new and an existing database, so there is
 nothing to migrate. A plain `CREATE INDEX` blocks writes to its table while it builds. Both tables are
-empty on lux and the build is instant. On a populated database, build them first by hand with
+empty on production and the build is instant. On a populated database, build them first by hand with
 `CREATE INDEX CONCURRENTLY IF NOT EXISTS` and the same definition; the initializer then finds them and
 skips. Rollback is `DROP INDEX insights.idx_release_rarity_tier_score` and
 `DROP INDEX idx_observations_owned_copy_id`; no reader depends on them for correctness. The older

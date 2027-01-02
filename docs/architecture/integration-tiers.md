@@ -44,9 +44,7 @@ with. The script therefore gives the PostgreSQL container 256 MB of shared memor
 test-only `maintenance_work_mem` that build passes (never the ~2 GB the "Building the artist
 HNSW index" procedure below documents for production).
 
-No real engine in this tier runs without pgvector or on PostgreSQL 18. The initializer still
-supports both: PostgreSQL 18 remains the minimum, and a server without pgvector skips the
-vector table and its index. The unit tests cover that gate.
+**Tested on PostgreSQL 19 only.** No real engine in this tier runs without pgvector or on PostgreSQL 18, and no other job in this repository does. The initializer is written to work on both: PostgreSQL 18 is the lowest version its features allow (the built-in `uuidv7()` arrived in 18), and a server without pgvector skips the vector table and its index, which the unit tests cover. That PostgreSQL 18 support is a declaration, not a result: nothing here has applied the schema to a PostgreSQL 18 server twice. Someone running an external PostgreSQL 18 should apply the schema to a scratch database first and run `--plan` afterwards. A PostgreSQL 18 job needs a digest-pinned PostgreSQL 18 Alpine image built with pgvector, a second integration recipe, and a change to the checks that require the engine to be PostgreSQL 19; it is not in the merge gate.
 
 ## Running the Neo4j half alone
 
@@ -79,7 +77,7 @@ no `DROP`, `DELETE` or `TRUNCATE`. The tier checks the second pass against the f
 
 | Date | Commit | Tier | Result | Where |
 | --- | --- | --- | --- | --- |
-| 2026-12-31 | `b81647d` plus gm-database-schema-m7u9 | the PostgreSQL-only files of `tests/integration` (rerun takes no lock, plan, trigger guard, declared columns, unread index drops) on `postgres:19-alpine`, no pgvector | 32 passed | a throwaway container, removed afterwards |
+| 2026-12-31 | `b81647d` plus the m7u9 change | the PostgreSQL-only files of `tests/integration` (rerun takes no lock, plan, trigger guard, declared columns, unread index drops) on `postgres:19-alpine`, no pgvector | 32 passed | a throwaway container, removed afterwards |
 | 2026-12-31 | `b81647d` | `just test-integration`: PostgreSQL 19 with pgvector, and Neo4j (19:51 to 20:02 Pacific) | 288 passed in 602.57 s | [CI run 53084581068](https://github.com/groovemap-music/database-schema/actions/runs/53084581068) |
 
 The last row is the proof for the Neo4j and pgvector reruns: the full tier, on a commit whose statements

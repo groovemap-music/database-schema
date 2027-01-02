@@ -32,7 +32,7 @@ from groovemap_schema.pg.retired_indexes import _UNREAD_INDEX_DROPS, _drop_unrea
 #   against a btree's 6.7. docs/audits/2026-11-04-index-view-function-audit.md has the
 #   measurement. `person`, `company` and `credited_to` had one each for a PostgreSQL read
 #   of person and company that went away with catalog-api's PostgreSQL graph backend;
-#   they are retired (`_UNREAD_INDEX_DROPS`, gm-database-schema-ntr5).
+#   they are retired (`_UNREAD_INDEX_DROPS`).
 # - A free-text column that was NOT NULL only because the primary key covered it loses the
 #   constraint with the key, so the migration restores it. That is separate from the
 #   lookup index: `person.name`, `company.company_id` and `credited_to.company_id` get

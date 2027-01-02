@@ -414,7 +414,7 @@ $revoke_definer_execute$
 )
 
 
-# ── Which package version applied this schema (gm-database-schema-b7rw) ──
+# ── Which package version applied this schema ──
 # One row, written after an apply that succeeded and matched the declared columns. A database
 # carried no record of the package that last applied it, so drift could not be dated and an
 # operator could not tell a database from an older release from one this release had finished.

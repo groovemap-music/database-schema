@@ -5,7 +5,7 @@ REPLACE`), so a rerun skips an object that exists, whatever shape it has now. A 
 nullability or default was changed by hand (or by a half-finished migration) therefore survived
 every later init, and the init still exited 0. Deployment reads that exit status as "the database
 matches this schema", so after the apply the initializer reads the catalog and compares every
-declared column with it (gm-database-schema-b7rw).
+declared column with it.
 
 The declared shape is `declared_columns.json`, a snapshot of the catalog a clean apply builds,
 packaged with this module. It is written from a real engine, not parsed from the SQL, because the
@@ -16,7 +16,7 @@ columns. After a schema change, regenerate it with
     UPDATE_DECLARED_COLUMNS=1 INTEGRATION_TESTS=tests/integration/test_declared_columns.py just test-integration
 
 Beyond the columns, each table's primary, unique and foreign keys and its plain indexes are
-compared too (gm-database-schema-ri3i), because `CREATE INDEX IF NOT EXISTS` and `CREATE TABLE IF
+compared too, because `CREATE INDEX IF NOT EXISTS` and `CREATE TABLE IF
 NOT EXISTS` skip an object that exists whatever its shape. The comparison is deliberately
 narrower than the catalog, so an installation an earlier release built keeps passing:
 

@@ -111,7 +111,7 @@ def _entity_schema_statements() -> Iterator[tuple[str, str]]:
     reads only strings: a composed `CREATE INDEX IF NOT EXISTS` or `ADD COLUMN IF NOT EXISTS` is
     sent on every run, and takes SHARE or ACCESS EXCLUSIVE on its table even when the index or
     column already exists, so a re-run against a finished schema stopped behind any open reader or
-    writer of these four tables (gm-database-schema-3o3j).
+    writer of these four tables.
     """
     for table_name in _ENTITY_TABLES:
         yield (

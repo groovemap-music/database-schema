@@ -1,6 +1,6 @@
 # Precomputed similar-artist lists (ADR 0013, D serving mode)
 
-**Maintainer decision, 2026-09-29 ("D"):** gm-analytics-engine-8ts measured serving similar
+**Maintainer decision, 2026-09-29 ("D"):** analytics-engine measured serving similar
 artists straight off the live HNSW index against the maintainer's three thresholds, and it failed
 all three — ANN churn 0.7243 (needs ≥ 0.85), a 0.23 gap to exact churn (needs ≤ 0.05), and strict
 recall@10 0.8335 at `ef_search = 1000`, pgvector's own maximum. Exact top-K lists, by contrast, are
@@ -15,9 +15,9 @@ search over `artist_embeddings`, which does need pgvector, but neither table's o
 `vector`/`halfvec` at all: a server without pgvector still gets a fully working similar-artists
 feature, it just never gets fresh rows without the extension the batch job itself needs.
 
-## Compact per-artist lists (gm-database-schema-hqjp)
+## Compact per-artist lists
 
-The unreleased gm-database-schema-2xe0 rank-row contract repeated a 148-character
+The unreleased first rank-row contract repeated a 148-character
 `model_version` in both heap and primary key for every neighbour. Its measured 559 bytes
 per neighbour implied approximately 262 GB per monthly release at K=50. The maintainer's
 2026-09-29 decision replaces it with one row per artist and a generated release id.

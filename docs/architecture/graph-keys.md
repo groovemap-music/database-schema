@@ -4,7 +4,7 @@
 
 PostgreSQL refuses a btree entry over 2704 bytes after compression, and it refuses the row, not
 the index. A Discogs credit whose name compressed to 2888 bytes stopped the first SQL load on
-`person_pkey` on 2026-11-04 (gm-database-schema-brim). Discogs bounds neither a credit's name
+`person_pkey` on 2026-11-04. Discogs bounds neither a credit's name
 nor its role, so the release could not be stored at all, and the edge tables keyed on the same
 text would have failed next. Truncating would have merged two people, so the whole value stays
 in its column and the key no longer stores it.
@@ -44,14 +44,14 @@ for about 386,000 track credits. `same_as` keeps its index, because the embeddin
 reads it.
 
 **The person, company and `credited_to` lookups are retired with the PostgreSQL graph read**
-(gm-database-schema-ntr5). `person_name_hash`, `company_company_id_hash`, `credited_to_company_id_hash`
+(the second retirement pass). `person_name_hash`, `company_company_id_hash`, `credited_to_company_id_hash`
 and the trigram index `person_name_trgm` were built for a planned PostgreSQL read of person and company.
 That read went away when `catalog-api` removed its PostgreSQL graph backend in October 2026 (see
 [SQL/PGQ removal](graph-bootstrap.md#sqlpgq-removal)): person and company reads, autocomplete included, run on Neo4j. On
-lux on 2026-11-16 none of the four had been scanned since the statistics were created, and no repository
+production on 2026-11-16 none of the four had been scanned since the statistics were created, and no repository
 reads these columns by `=`, `LIKE` or similarity: the loaders delete `credited_to` by `release_id` and
 `source`, which leads the unique key, and every writer's `ON CONFLICT` uses `<relation>_key`. Dropping
-them frees 2.12 GB (1.97 GiB) on lux: `credited_to_company_id_hash` 1,405 MB, `person_name_trgm` 357 MB,
+them frees 2.12 GB (1.97 GiB) on production: `credited_to_company_id_hash` 1,405 MB, `person_name_trgm` 357 MB,
 `person_name_hash` 306 MB, `company_company_id_hash` 51 MB. Each keeps its statement's place as
 `DROP INDEX IF EXISTS` (see [Unread indexes retired](retired-indexes.md#unread-indexes-retired)). The NOT NULL these columns
 lost with the old primary key does not depend on the index: each `_FREE_TEXT_KEYS` entry declares its
@@ -128,14 +128,14 @@ Every btree index in the schema with a text member was read from `pg_index` on a
 | `graph.media_family.name`, `graph.medium.medium_id`, `graph.issued_on.medium_id` | Safe: rendered from the media taxonomy, a closed list. |
 | Every `*_id`, `graph.vertex_degree.key`, `data_id` | Safe: numeric ids, or the closed vocabularies above for a genre or style vertex. |
 | `role_category`, `source`, `relationship_type`, `kind`, `status` | Safe: closed vocabularies or literals this schema or its writers state. |
-| `idx_releases_country`, `idx_masters_year`, `idx_releases_year` | Safe: a closed country list and a date fragment. The two year indexes are retired since (gm-database-schema-ntr5). |
+| `idx_releases_country`, `idx_masters_year`, `idx_releases_year` | Safe: a closed country list and a date fragment. The two year indexes are retired since. |
 | `public.provider_aliases.external_id` | **Measured, and left a btree**: the longest real value is 758 bytes. See [the two keys that stay btrees](#the-two-keys-that-stay-btrees). |
 | `musicbrainz.external_links.url` | **Measured, and left a btree**: MusicBrainz's own unique index bounds it, and the largest real URL stores at 2,252 bytes. Same section. |
 | `Person.name` in Neo4j | Not this limit. The `person_name` constraint's RANGE index took 8,160 bytes and refused 12,000 on the integration image, against values Neo4j does not compress. |
 
 ### The two keys that stay btrees
 
-gm-database-schema-bmxc measured the two keys the audit left open, across every value in the public
+A later measurement covered the two keys the audit left open, across every value in the public
 dumps, and left both as they are. Every real value fits its key, and moving them means a strict
 release order across three repositories for a value no dump contains. Neither key changed, so no
 writer changes and a database needs no upgrade.
@@ -251,7 +251,7 @@ the rows that arrive afterwards loosen it again.
 
 - **What it saves.** The audit's estimate at 147.5M credit rows is 14.7 GB of key index falling to
   9.6 GB (about 40%). Measured here on PostgreSQL 18, 1.5M `credited_on` rows loaded in random
-  order: `credited_on_key` 84.8 B per row to 65.5 B (about 23%). Expect the lux saving between the
+  order: `credited_on_key` 84.8 B per row to 65.5 B (about 23%). Expect the production saving between the
   two, and read it off `pg_relation_size` before and after.
 - **Lock impact.** `CONCURRENTLY` takes `SHARE UPDATE EXCLUSIVE`: reads and writes continue, and
   only schema changes and vacuum on the table wait. In the measurement 255 writes ran during the
@@ -284,16 +284,16 @@ for the step rather than copy it.
 
 ## The `graph.issued_on` key order
 
-`graph.issued_on` is keyed `(release_id, source, medium_id)`. It was `(release_id, medium_id, source)`, and on lux
+`graph.issued_on` is keyed `(release_id, source, medium_id)`. It was `(release_id, medium_id, source)`, and on production
 (PostgreSQL 18.6, 21.6M rows, 2026-11-09) that put `source` behind a column with 38 distinct values. `WHERE release_id = $1
 AND source = $2` could not be a prefix lookup of that key: it was a skip-scan over every medium, and PostgreSQL costed it
 above the same skip-scan on the smaller `issued_on_reverse (medium_id, release_id)`, so the planner chose the latter:
 74 index searches, 333 buffers, 13.9 ms cold for one release. This is the per-release delete of
 `musicbrainz-sql-loader` (`brainztableinator/_persistence.py`, source `musicbrainz`, 1,898,183 calls at a 3.08 ms mean
-on lux); `discogs-sql-loader`'s `release_id = ANY($1) AND source = $2` delete, at 0.39 ms, is the other caller.
+on production); `discogs-sql-loader`'s `release_id = ANY($1) AND source = $2` delete, at 0.39 ms, is the other caller.
 With both equality columns leading, the lookup is one search of a few buffers on the key itself. The key columns are
 the same set, so every `ON CONFLICT (release_id, medium_id, source)` target still infers it. `credited_to` is not
-affected: only `discogs` writes it on lux, and its key ends in `source` behind free-text members.
+affected: only `discogs` writes it on production, and its key ends in `source` behind free-text members.
 
 Upgrade path, in this order (it is a deployment step for the release carrying this change):
 

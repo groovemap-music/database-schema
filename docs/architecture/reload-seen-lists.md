@@ -4,8 +4,8 @@ A monthly reload of unchanged rows used to rewrite every one of them. `discogs-s
 gate finds a row unchanged and still runs `UPDATE {table} SET updated_at = NOW()`, and every
 `musicbrainz-sql-loader` upsert rewrites its row on conflict, for one reason: the stale-row purge
 deletes the rows whose `updated_at` predates the extraction, so a row the reload did not rewrite
-would be deleted as gone upstream. On a releases sample shaped like lux's, the touch costs
-230 µs and 7.8 KB of WAL a row, with no HOT updates (13 indexes, and full pages). For lux's 19.6M
+would be deleted as gone upstream. On a releases sample shaped like production's, the touch costs
+230 µs and 7.8 KB of WAL a row, with no HOT updates (13 indexes, and full pages). For production's 19.6M
 releases that is about 75 minutes and 150 GB of WAL a month, plus 19.6M dead tuples to vacuum.
 The audit estimated 64 minutes and 127 GB.
 
@@ -13,8 +13,8 @@ The seen list records the same fact without the rewrite. In the transaction that
 the row, the loader appends the row's key to a narrow, unlogged, index-free list. The purge then
 deletes a row only when it is **older than the extraction and not in the list**. An append costs
 14-18 µs and under 2 bytes of WAL a row, and no entity row is written. One design serves both
-loaders (operator decision 2026-11-04; beads `gm-database-schema-uw6d`,
-`gm-discogs-sql-loader-g77f`, `gm-musicbrainz-sql-loader-3osm`). Every statement is declared in
+loaders (operator decision 2026-11-04; tracked in the schema, discogs-sql-loader and
+musicbrainz-sql-loader repositories). Every statement is declared in
 `_SEEN_LIST_STATEMENTS` in [`pg/seen_lists.py`](../../src/groovemap_schema/pg/seen_lists.py), and
 `reload_seen_lists` in [the persistence contract](../../contracts/persistence/) records it. The
 measurements below come from [`audits/2026-11-08-reload-seen-list`](../audits/2026-11-08-reload-seen-list/README.md).
@@ -33,12 +33,12 @@ There is one list per reconciled table and loader, in the `loader_seen` schema. 
 
 Each list has two columns, `seen_at TIMESTAMPTZ NOT NULL DEFAULT now()` and `seen_key`. `seen_at`
 is the appending transaction's start, which is what `updated_at = NOW()` recorded. A list row
-takes 44 bytes, so lux's releases need about 870 MB. Each list is:
+takes 44 bytes, so production's releases need about 870 MB. Each list is:
 
 - **Unlogged.** An append writes no WAL (0.4 bytes a row measured, all of it commit records).
   The cost is that crash recovery empties the list. The registry below turns that loss into a
   skipped purge.
-- **Index-free.** This was measured at 5M rows, at lux's 64 MB `work_mem`. With a btree on
+- **Index-free.** This was measured at 5M rows, at production's 64 MB `work_mem`. With a btree on
   `seen_key`, appends took 2.2 µs a row instead of 0.54 µs and the list was 1.9 times larger. The
   planner still chose a hash anti-join for the purge, so the index bought nothing.
 - **Append-only, with duplicates allowed.** A redelivered batch, or a MusicBrainz relationship
@@ -47,11 +47,11 @@ takes 44 bytes, so lux's releases need about 870 MB. Each list is:
   (`autovacuum_vacuum_insert_threshold = -1`), because it would only reread a list that is
   emptied by `TRUNCATE`. Autoanalyze stays on.
 
-The four MusicBrainz entity lists (`gm-database-schema-6w1k`) key on the row's `mbid`, which is
+The four MusicBrainz entity lists key on the row's `mbid`, which is
 its primary key: exact, 16 bytes, and with no hash to collide. Without them, an artist, label,
 release group or release deleted upstream is never purged, because the only alternative is a
 per-row marker, which would rewrite about 11M unchanged rows (jsonb WAL, plus the releases capture
-trigger) on every reload. `dump_version` (`gm-database-schema-ye1n`) does not cover the purge: it
+trigger) on every reload. `dump_version` does not cover the purge: it
 is written with a row and guards a late write from an older dump, so it cannot say that an
 unchanged row is still upstream. The lists are created, started, and restamped exactly as the
 others, and a rerun takes no lock on them. This repository declares them only; `musicbrainz-sql-loader`
@@ -151,14 +151,14 @@ A seen-mode purge for one list runs in one transaction:
 `<list>_stale(started_at)` returns the rows with `updated_at < started_at` **and** no key in the
 list since `started_at`. The age test keeps the old purge's meaning for rows the extraction wrote:
 a changed or new row survives even if a path forgot to append it. For Discogs, the anti-join
-reads only `data_id`, through an index-only scan of the primary key (864 MB on lux, against
+reads only `data_id`, through an index-only scan of the primary key (864 MB on production, against
 16 GB of heap). A reload that no longer touches unchanged rows leaves their pages all-visible.
 Only the few candidates the anti-join leaves are read from the heap for the age test. On the
 200k sample this read 6.8k buffers where a heap scan read 33k.
 
-**Temporary space.** The anti-join and the distinct count hash a whole list. At lux's 64 MB
+**Temporary space.** The anti-join and the distinct count hash a whole list. At production's 64 MB
 `work_mem`, measured at 5M keys and run serially (the worst case), they take 4-5 s with 198 MB of
-temp and 3.4 s with 110 MB. For lux's releases that scales to about 20 s with 0.8 GB, and 13 s
+temp and 3.4 s with 110 MB. For production's releases that scales to about 20 s with 0.8 GB, and 13 s
 with 0.45 GB. Both are freed when the query ends. `SET LOCAL work_mem = '256MB'` in the purge
 transaction kept the 5M-key anti-join in memory. The MusicBrainz relationships purge also reads
 the 4 GB heap and hashes the key of each of its 30M rows (about 3 minutes, scaled from 1.75 s
@@ -194,7 +194,7 @@ stale function does not need it.
 ## MusicBrainz: the no-op check
 
 `musicbrainz-sql-loader` has no hash gate. Its entity, relationship and link upserts rewrite
-every conflict, so a reload costs as much as the first load. The measured lux load wrote 3.6M
+every conflict, so a reload costs as much as the first load. The measured production load wrote 3.6M
 relationship updates for 30M rows, because relationships seen from both endpoints are written
 twice in one load. A seen list removes the reason to rewrite. The upserts also have to stop
 rewriting, and how they skip matters:
@@ -238,10 +238,10 @@ relationship reload writes today, or the vacuum of 30M dead tuples. Recommended 
 
 ## Measured
 
-Each run used a 200k-row releases sample shaped like lux's (toasted documents, the full schema's
+Each run used a 200k-row releases sample shaped like production's (toasted documents, the full schema's
 13 indexes and triggers), PostgreSQL 18. Writes were in the loader's 100-id batches, one
 transaction each, after a `CHECKPOINT`, so every page is logged whole on its first change, as it
-is over an hour-long reload under lux's 5-minute `checkpoint_timeout`.
+is over an hour-long reload under production's 5-minute `checkpoint_timeout`.
 
 | Unchanged reload of 199k releases | Time a row | WAL a row | Updates | HOT | Dead tuples |
 | --- | --- | --- | --- | --- | --- |
@@ -254,9 +254,9 @@ is over an hour-long reload under lux's 5-minute `checkpoint_timeout`.
 | `loader_seen.discogs_releases_stale` (1,000 rows gone upstream, all found) | 0.07 s | none |
 | `loader_seen.discogs_releases_shadow` (`touch_purge` = `seen_purge` = 1,000, differences 0) | 0.5 s | 7.7 MB |
 
-Scaled to lux's 19.6M releases, the touch is 64-75 minutes and about 150 GB of WAL a month,
+Scaled to production's 19.6M releases, the touch is 64-75 minutes and about 150 GB of WAL a month,
 against 5-6 minutes, about 8 MB of WAL, and an 870 MB unlogged list for the seen list. The audit
-measured the touch at 196 µs and 6.5 KB a row on lux itself.
+measured the touch at 196 µs and 6.5 KB a row on production itself.
 
 ## Upgrade, rollout and rollback
 
@@ -276,7 +276,7 @@ so dropping them loses only the current reload's evidence, as a crash would.
 
 ## What each loader implements
 
-`discogs-sql-loader` (`gm-discogs-sql-loader-g77f`):
+`discogs-sql-loader`:
 
 - Probe at startup for `loader_seen.lists`, the four Discogs lists, and the functions, and run in
   touch mode if any is missing. Add a mode setting `touch | shadow | seen`, defaulting to touch,
@@ -293,7 +293,7 @@ so dropping them loses only the current reload's evidence, as a crash would.
   partial list below the guard purges nothing, live rows survive every failure test, and WAL and
   dead tuples are measured before and after the switch.
 
-`musicbrainz-sql-loader` (`gm-musicbrainz-sql-loader-3osm`):
+`musicbrainz-sql-loader`:
 
 - The lock-free no-op upserts above, for the four entity tables, relationships, and external
   links. They need no list for the entities, and they are worth taking on their own, since they

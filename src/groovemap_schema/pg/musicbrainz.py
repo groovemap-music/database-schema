@@ -473,7 +473,7 @@ _MUSICBRAINZ_INDEXES: list[tuple[str, str]] = [
         "CREATE INDEX IF NOT EXISTS idx_mb_links_updated_at ON musicbrainz.external_links (updated_at)",
     ),
     # MusicBrainz-only releases attach to a Discogs master mostly through the
-    # release group's native-id alias (spike gm-design-1h2l, section 2), so the
+    # release group's native-id alias (design spike, section 2), so the
     # strata read joins `releases` to `release_groups` on this column. Without the
     # index that join scans the table.
     (

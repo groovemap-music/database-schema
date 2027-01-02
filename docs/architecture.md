@@ -29,7 +29,7 @@ consumer API shape, credentials, or rollout orchestration. The former combined
 ## Contents
 
 Each area has its own page under `architecture/`. The sections below are the ones this page held
-before it was split (gm-database-schema-i0y7). Each keeps its anchor here, so a link to
+before it was split. Each keeps its anchor here, so a link to
 `architecture.md#<section>` lands on the entry that links to where the section lives now.
 
 - [The initializer](architecture/initializer.md): execution flow, the health and failure contract, initializers started together, declared columns and the applied version, and schema init beside a long-running transaction.
@@ -132,7 +132,7 @@ before it was split (gm-database-schema-i0y7). Each keeps its anchor here, so a 
       - <a id="querying-it-iterative-index-scans-for-filtered-queries"></a>[Querying it: iterative index scans for filtered queries](architecture/vectors.md#querying-it-iterative-index-scans-for-filtered-queries)
 - [Precomputed similar-artist lists (ADR 0013, D serving mode)](architecture/similar-artists.md): compact per-artist lists, creating, publishing and retiring a release, the storage measurement, and rollback.
   - <a id="precomputed-similar-artist-lists-adr-0013-d-serving-mode"></a>[Precomputed similar-artist lists (ADR 0013, D serving mode)](architecture/similar-artists.md#precomputed-similar-artist-lists-adr-0013-d-serving-mode)
-    - <a id="compact-per-artist-lists-gm-database-schema-hqjp"></a>[Compact per-artist lists (gm-database-schema-hqjp)](architecture/similar-artists.md#compact-per-artist-lists-gm-database-schema-hqjp)
+    - <a id="compact-per-artist-lists"></a>[Compact per-artist lists](architecture/similar-artists.md#compact-per-artist-lists)
     - <a id="creating-publishing-and-retiring"></a>[Creating, publishing, and retiring](architecture/similar-artists.md#creating-publishing-and-retiring)
     - <a id="synthetic-postgresql-19-storage-measurement"></a>[Synthetic PostgreSQL 19 storage measurement](architecture/similar-artists.md#synthetic-postgresql-19-storage-measurement)
     - <a id="compatibility-and-rollback"></a>[Compatibility and rollback](architecture/similar-artists.md#compatibility-and-rollback)

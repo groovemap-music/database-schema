@@ -114,7 +114,7 @@ FROM ({_TAGGED_DOCUMENTS.strip()}) AS source
 CROSS JOIN LATERAL jsonb_array_elements_text({_jsonb_array(styles)}) AS style(value)
 WHERE {_non_empty("style.value")}
 """,  # noqa: S608 -- composed of module constants only
-        # Union with the track-level source (gm-database-schema-ug3v): a person
+        # Union with the track-level source: a person
         # credited only on a track, never on the release itself, still has to be
         # a `:Person` row, or `graph.track_credited_on` would reference a vertex
         # this table never publishes.

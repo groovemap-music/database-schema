@@ -661,7 +661,7 @@ _IDENTITY_LEDGER_STATEMENTS: list[tuple[str, str]] = [
         "idx_identity_ledger_work_summary_work",
         "CREATE INDEX IF NOT EXISTS idx_identity_ledger_work_summary_work ON public.identity_ledger_work_summary (work_id)",
     ),
-    # Retired (gm-database-schema-ahg8): the works list's per-day rollup. catalog-api v0.15.2 reads
+    # Retired: the works list's per-day rollup. catalog-api v0.15.2 reads
     # `identity_ledger_work_events` instead, so nothing reads this table. Dropping it takes its two
     # indexes with it, and it is no longer filled by a rebuild or a refresh. It must stay a
     # DROP ... IF EXISTS: a database that never had it, or that already dropped it, is a no-op.
@@ -669,7 +669,7 @@ _IDENTITY_LEDGER_STATEMENTS: list[tuple[str, str]] = [
         "identity_ledger_work_summary_day table retired",
         "DROP TABLE IF EXISTS public.identity_ledger_work_summary_day",
     ),
-    # The works list in a [since, until) window (gm-database-schema-xq8r): one row per work,
+    # The works list in a [since, until) window: one row per work,
     # filter, and distinct event instant, with the work's neighbouring instants, so the window's
     # total and its page read the rows in range from an index instead of grouping the events
     # per work.

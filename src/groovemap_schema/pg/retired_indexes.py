@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 
-# ── Unread indexes retired (gm-database-schema-zd7u) ─────────────────────────
-# Each index below had zero scans on lux and no reader in any consumer repository, and
+# ── Unread indexes retired ─────────────────────────
+# Each index below had zero scans on production and no reader in any consumer repository, and
 # `docs/audits/2026-11-14-unread-index-drops.md` holds the evidence and the indexes that stayed.
 # A retired index keeps its statement name and position in the schema, because
 # `tests/test_identity_schema.py` pins the legacy names as expand-only; only the SQL changes, from
@@ -31,14 +31,14 @@ _UNREAD_INDEX_DROPS: tuple[str, ...] = (
     "musicbrainz.idx_mb_labels_name",
     "musicbrainz.idx_mb_links_mbid",
     "graph.track_by_artist_reverse",
-    # gm-database-schema-ntr5: the free-text key lookups, built for a PostgreSQL read of person and
+    # Second pass: the free-text key lookups, built for a PostgreSQL read of person and
     # company that went away when catalog-api removed its PostgreSQL graph backend (October 2026).
     # `graph.same_as_person_name_hash` stays: the embedding pipeline joins `same_as` on it.
     "graph.credited_to_company_id_hash",
     "graph.person_name_trgm",
     "graph.person_name_hash",
     "graph.company_company_id_hash",
-    # gm-database-schema-ntr5 (from gm-catalog-api-q6fy): the search filters read
+    # Second pass, from catalog-api: the search filters read
     # `public.release_search` and `public.master_search` after the title match, and cast the year
     # to `int`, so no query reaches these four.
     "public.idx_releases_year",

@@ -9,13 +9,13 @@ from __future__ import annotations
 # bidirectional search to expand next, and which vertex of that side's frontier
 # to expand first. It is not an access path and it changes no answer.
 #
-# Spike gm-database-schema-gkt.1 measured it. Expanding the smaller-degree
+# The procedural pathfinder spike measured it. Expanding the smaller-degree
 # frontier first removed the distance-5 variance outright, 1,774 ms to 334 ms,
 # while returning the same paths; it does not help distance 6 and made it
 # slightly worse, so this is a variance reducer and must not be sold as a fix.
 # What makes it worth building anyway is the price: one bigint per vertex is
 # 97 MB at catalog scale, against the 1,649 MB the earlier spike
-# gm-database-schema-9c8.3 priced for a dense adjacency copy that bought 1.3x.
+# The variable-length paths spike priced for a dense adjacency copy that bought 1.3x.
 # `docs/spikes/gm-database-schema-gkt.1/sql/degree.sql` is the prototype and
 # this is the same relation, keyed the same way.
 #
