@@ -12,7 +12,7 @@ from groovemap_schema.pg.graph_keys import (
 from groovemap_schema.pg.retired_indexes import _drop_unread_index
 
 
-# ── Loader-written graph relations (spike gm-database-schema-9c8.1 / 9c8.2) ───
+# ── Loader-written graph relations (graph-table performance and Cypher coverage spikes) ───
 # The relations below are TABLES, not views, and this repository does not write
 # a single row into any of them. `discogs-sql-loader` owns every one except the
 # `medium`, `media_family`, and `issued_on` rows carrying `source =
@@ -22,10 +22,10 @@ from groovemap_schema.pg.retired_indexes import _drop_unread_index
 # until a loader runs.
 #
 # Why tables at all, when the phase 0 views already produced the same rows:
-# spike gm-database-schema-9c8.1 measured the views and found every hot edge
+# The graph-table performance spike measured the views and found every hot edge
 # re-unnesting a JSONB document per query, unable to carry an index, and unable
 # to be entered from the target end at all. Its recommendation is these tables
-# with both directions indexed. Spike gm-database-schema-9c8.2 Table 2 and
+# with both directions indexed. The Cypher coverage spike Table 2 and
 # Table 3 are the shapes, keys, indexes, and owners; nothing here invents one.
 #
 # Three rules hold across the whole set:
@@ -143,7 +143,7 @@ def _table_index(relation: str, suffix: str, columns: str) -> tuple[str, str]:
 
 
 # `ANALYZE` estimates `n_distinct` for a column from a 30,000-row sample, and for
-# `graph.credited_on.release_id` it reads that sample as few releases: on lux
+# `graph.credited_on.release_id` it reads that sample as few releases: on production
 # (2026-11-07, 71.8M rows) it stored 1.93M distinct values where `count(DISTINCT)`
 # finds 10.43M (9.71M under the four kept categories). Credits cluster on a release
 # (about 6.9 rows each), so most sampled releases show up once and the estimator
@@ -151,11 +151,11 @@ def _table_index(relation: str, suffix: str, columns: str) -> tuple[str, str]:
 # release_id` the analytics embedding pipeline runs (`_CREDITED_RELEASE_IDS_SQL`)
 # at 1.93M groups, 5x short, and its HashAggregate spilled 1.04 GB to temp in 29.7 s.
 # A negative `n_distinct` is a fraction of the row count, so the declaration holds as
-# the table grows; 0.145 is lux's measured 10.43M / 71.81M. It is a catalog-only
+# the table grows; 0.145 is production's measured 10.43M / 71.81M. It is a catalog-only
 # change that the next `ANALYZE` applies: no table rewrite, only a SHARE UPDATE
 # EXCLUSIVE lock, and a no-op when repeated.
 #
-# `graph.track_credited_on.release_id` clusters the same way, harder: lux
+# `graph.track_credited_on.release_id` clusters the same way, harder: production
 # (2026-11-08, 91.3M rows) stored 561,395 distinct values, and `count(DISTINCT)`
 # times out at 120 s, so the real count is taken from five index-range slices of
 # `release_id` (first character 2, 3, 4, 5 and 7; 4.4M to 17.2M rows each). They
@@ -370,14 +370,14 @@ _EDGE_TABLES: list[tuple[str, str, str | None, tuple[tuple[str, str], ...]]] = [
         None,
         (),
     ),
-    # Follow-up from gm-analytics-engine-ieu (maintainer decision 2026-09-25).
+    # Follow-up from the analytics-engine pipeline (maintainer decision 2026-09-25).
     # `graphinator` has never projected a track into Neo4j — `credited_on` and
     # `by_artist` above are release-level only — but the FastRP embedding
     # pipeline needs the credit and performer edges Discogs states per track and
     # sub-track, sized on the 2026-08 dump at ~96.5M credit edges against 51.0M
     # release-level and 24,370,971 track performer edges naming 1,271,244
     # artists beyond the release's own credit. Companion bead
-    # gm-discogs-sql-loader-b2a writes the rows; this schema only declares the
+    # The discogs-sql-loader writes the rows; this schema only declares the
     # two relations, their bootstrap projection, and their indexes.
     #
     # **Resolution mirrors what each source array already gives, exactly as the
@@ -496,7 +496,7 @@ _EDGE_TABLES: list[tuple[str, str, str | None, tuple[tuple[str, str], ...]]] = [
 # `graph.issued_on` was keyed `(release_id, medium_id, source)`. `medium_id` has 38 distinct values, so
 # `WHERE release_id = $1 AND source = $2` could not be a prefix lookup on that key: `source` sits behind
 # `medium_id`, so the scan must skip-scan every medium (an array of 38 values per release; 74 index
-# searches and 333 buffers, 13.9 ms cold on lux 2026-11-09). PostgreSQL 18 costs that skip-scan on the
+# searches and 333 buffers, 13.9 ms cold on production 2026-11-09). PostgreSQL 18 costs that skip-scan on the
 # primary key above the smaller `issued_on_reverse (medium_id, release_id)` skip-scan, so the planner picked
 # the latter. Leading the key with both equality columns makes the same lookup one search of a few
 # buffers on the key itself, and cannot be mis-costed. The set of key columns is unchanged, so every
@@ -569,11 +569,11 @@ def _edge_table_statements() -> list[tuple[str, str]]:
 # `graph.member_of` is Discogs-only, derived from the artist documents and keyed
 # on Discogs artist ids. The MusicBrainz ones live in `musicbrainz.relationships`
 # keyed on MBIDs, and reach a Discogs id only through
-# `musicbrainz.artists.discogs_artist_id`. Spike gm-database-schema-gkt.1
+# `musicbrainz.artists.discogs_artist_id`. The procedural pathfinder spike
 # measured the split at 22,577 Discogs rows against 36,189 MusicBrainz ones, so
 # **61.6% of that edge class is MusicBrainz provenance**: a traversal reading
 # `graph.member_of` alone does not return the paths the Cypher it replaces
-# returns. Both spikes say the same thing — gm-database-schema-9c8.3's
+# returns. Both spikes say the same thing — the variable-length paths spike
 # `augment.sql` prototyped exactly this union and gkt.1 records it as "not
 # optional".
 #

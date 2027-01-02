@@ -1,6 +1,6 @@
 """Links written to `docs/architecture.md#<section>` before the doc was split still land on that section.
 
-gm-database-schema-i0y7 split the 4,200-line architecture doc into `docs/architecture/<area>.md`.
+The 4,200-line architecture doc was split into `docs/architecture/<area>.md`.
 `docs/architecture.md` is now the index, and every section it used to hold keeps its anchor there as
 an explicit `<a id>` on the entry that links to the section's new page. The anchors below are the
 ones other repositories and this repository's own contract link to; `scripts/check-repository.py`

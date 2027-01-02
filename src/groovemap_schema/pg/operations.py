@@ -115,7 +115,7 @@ _OPERATIONS_TABLES: list[tuple[str, str]] = [
         "CREATE INDEX IF NOT EXISTS idx_admin_audit_log_admin_id ON admin_audit_log (admin_id)",
     ),
     # The loader family's durable, version-keyed extraction latch (bead
-    # gm-discogs-sql-loader-2eg.3): one row per (loader, extraction), recording
+    # the discogs-sql-loader): one row per (loader, extraction), recording
     # which of a loader's entity types have signalled `extraction_complete` and
     # whether that loader's derived-relation refresh pass has completed for it.
     # Written before the delivery is acked so a restart resumes collection

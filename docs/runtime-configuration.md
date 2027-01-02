@@ -10,7 +10,9 @@ What exit 0 covers on PostgreSQL, beyond the statements having run: each declare
 types, nullability and defaults; each declared primary, unique and foreign key is present (compared by kind and columns,
 not by constraint name, `ON DELETE` action or deferrability); and each declared index is present under its name with its
 declared definition (method, columns, expressions, predicate, uniqueness). A dropped index is rebuilt by the run itself
-before the check. What it does **not** cover: check and exclusion constraints (the statements re-send those), triggers and
+before the check. An index whose definition needs an extension the database lacks (the trigram indexes on
+`graph.genre` and `graph.style` without `pg_trgm`) is skipped by the run on purpose, so it is expected only while that
+extension is installed; with it installed, a missing one fails. What it does **not** cover: check and exclusion constraints (the statements re-send those), triggers and
 functions (re-sent, and a disabled trigger is enabled again), grants, table storage options, a key or index the schema
 does not declare (never a failure: an addition by you or by a newer release stays), the tables only a server with pgvector
 builds (their keys and indexes wait for a snapshot regenerated on such a server), and everything in Neo4j, where the run
@@ -119,8 +121,8 @@ instead of step 2's `OWNER`.
 ### Required PostgreSQL version
 
 PostgreSQL **18** or newer. The schema uses the built-in `uuidv7()` introduced in 18. The required
-integration tier runs PostgreSQL 19.0 with pgvector 0.8.7; no tier runs PostgreSQL 18 (see
-[integration tiers](architecture/integration-tiers.md#integration-tiers)).
+integration tier runs PostgreSQL 19.0 with pgvector 0.8.7, and a second CI job applies the schema twice
+to PostgreSQL 18 without pgvector (see [integration tiers](architecture/integration-tiers.md#the-supported-minimum-postgresql-18-without-pgvector)).
 
 ### Connection budget
 

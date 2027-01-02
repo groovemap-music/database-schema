@@ -178,14 +178,14 @@ async def build_artist_embeddings_index(cursor: Any, *, maintenance_work_mem: st
             logger.error("❌ Could not reset maintenance_work_mem after building %s: %s", ARTIST_EMBEDDINGS_HNSW_INDEX_NAME, error)
 
 
-# ── Per-model_version partial HNSW indexes (ADR 0013 follow-on, gm-database-schema-19g5) ──
+# ── Per-model_version partial HNSW indexes (ADR 0013 follow-on) ──
 # `build_artist_embeddings_index` above proves out one whole-table index and the
 # "bulk-recompute load order" (docs/architecture/vectors.md) it is documented against: drop the
 # index, bulk-load the new model_version, rebuild. That order works, but it leaves
-# `catalog-api`'s kNN retrieval (gm-catalog-api-2zsq) without a usable index for the
+# `catalog-api`'s kNN retrieval without a usable index for the
 # entire load -- a full sequential scan of 1M+ halfvec rows, or reads blocked behind
 # whichever the operator chose not to do. The monthly refresh this repository actually
-# has (`analytics-engine`'s FastRP pipeline, gm-analytics-engine-ieu) never overwrites a
+# has (`analytics-engine`'s FastRP pipeline) never overwrites a
 # `model_version` in place -- see `stored_model_version` there -- so nothing requires the
 # *old* version's index to ever go away before the *new* one exists: one partial HNSW
 # index per `model_version` (`... WHERE model_version = '<v>'`) lets both live side by
@@ -319,7 +319,7 @@ async def build_artist_embeddings_version_index(
     maintenance_work_mem: str = _HNSW_BUILD_MAINTENANCE_WORK_MEM,
 ) -> int:
     """Build one stored `model_version`'s partial HNSW index -- the per-version follow-on to
-    `build_artist_embeddings_index` above (ADR 0013, gm-database-schema-19g5). See the
+    `build_artist_embeddings_index` above (ADR 0013). See the
     module comment above for why this exists beside, not instead of, the whole-table build.
 
     An operator runs this explicitly, on a direct, `autocommit=True` admin connection --

@@ -12,14 +12,14 @@ from groovemap_schema.pg.graph_degree import _PATH_RELATIONS
 #     shortestPath((a)-[:BY|ON|IS|ALIAS_OF|MEMBER_OF|DERIVED_FROM*..d]-(b))
 #
 # It is the vertex-at-a-time bidirectional search spike
-# gm-database-schema-gkt.1 prototyped in
+# The procedural pathfinder spike prototyped in
 # `docs/spikes/gm-database-schema-gkt.1/sql/pathfinder.sql.in`, ported here with
 # its exactness argument intact. Everything below that reads like prose is that
 # argument; a Verdict rested on the search being RIGHT rather than merely fast,
 # and the argument is the only thing that makes first touch safe.
 #
 # ── Why a procedural body at all ─────────────────────────────────────────────
-# Spike gm-database-schema-9c8.3 measured three level-synchronous searches and
+# The variable-length paths spike measured three level-synchronous searches and
 # concluded that what separates PostgreSQL from Neo4j here is not storage and
 # not the index but that "Neo4j's shortest-path expander can stop in the middle
 # of a level and a SQL statement cannot". That is true of a SQL statement. It is

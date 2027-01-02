@@ -17,7 +17,7 @@ logger = logging.getLogger("groovemap_schema.postgres")
 
 
 # ── Precomputed similar-artist lists and the embedding-release pointer (ADR 0013, D serving mode) ──
-# gm-analytics-engine-8ts measured serving similar artists straight off the live HNSW index
+# analytics-engine measured serving similar artists straight off the live HNSW index
 # against the maintainer's three thresholds and it failed all three: ANN churn 0.7243 (needs
 # >= 0.85), a 0.23 gap to exact churn (needs <= 0.05), and strict recall@10 0.8335 at
 # ef_search=1000 -- pgvector's own maximum. Exact top-K lists, by contrast, are stable month to

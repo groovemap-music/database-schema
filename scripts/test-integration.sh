@@ -122,7 +122,7 @@ neo4j_port="${neo4j_published##*:}"
 if [[ "${start_postgres}" == true ]]; then
     postgres_published="$(docker port "${postgres_container}" 5432/tcp)"
     postgres_host="127.0.0.1:${postgres_published##*:}"
-    markers="integration"
+    markers="integration and not minimum_engine"
 else
     # No PostgreSQL was started. Point the initializer at a name that never resolves (RFC 6761
     # .invalid), so a test that does need PostgreSQL fails instead of reaching a server that

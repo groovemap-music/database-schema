@@ -197,7 +197,7 @@ _INSIGHTS_TABLES: list[tuple[str, str]] = [
         "idx_activity_summary_date",
         "CREATE INDEX IF NOT EXISTS idx_activity_summary_date ON insights.activity_summary (summary_date DESC)",
     ),
-    # Genre Atlas (gm-design-4804): analytics-engine precomputes the style
+    # Genre Atlas: analytics-engine precomputes the style
     # lifecycle and the monthly atlas layout, like genre_trends. The layout tables keep
     # prior months so the next run can pin its ring order and sector frames to the
     # previous frame.

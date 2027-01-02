@@ -1,4 +1,4 @@
-"""The loaders' reload seen lists (gm-database-schema-uw6d)."""
+"""The loaders' reload seen lists."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-# ── Reload seen lists (gm-database-schema-uw6d) ──
+# ── Reload seen lists ──
 # A reload used to prove a row was still upstream by rewriting it: discogs-sql-loader's hash gate
 # found the row unchanged and still ran `UPDATE ... SET updated_at = NOW()`, and
 # musicbrainz-sql-loader's upserts rewrite every conflict, because the stale-row purge deletes
@@ -83,11 +83,11 @@ SEEN_LISTS: tuple[_SeenList, ...] = (
     *(_SeenList("discogs", table, f"public.{table}", "TEXT", "e.data_id", "data_id", "text") for table in _ENTITY_TABLES),
     _SeenList("musicbrainz", "relationships", "musicbrainz.relationships", "BIGINT", _MB_RELATIONSHIP_KEY, "id", "bigint"),
     _SeenList("musicbrainz", "external_links", "musicbrainz.external_links", "BIGINT", _MB_EXTERNAL_LINK_KEY, "id", "bigint"),
-    # The four entity kinds (gm-database-schema-6w1k). Their primary key is the mbid, so the list holds
+    # The four entity kinds. Their primary key is the mbid, so the list holds
     # the mbid itself: exact, with no hash collision to reason about, and 16 bytes against the
     # row's jsonb. A per-row `updated_at` marker would rewrite ~11M unchanged rows (jsonb WAL plus
     # the releases capture trigger) on every reload, which is what a seen list exists to avoid.
-    # `dump_version` (gm-database-schema-ye1n) guards a late write from an older dump; it is
+    # `dump_version` guards a late write from an older dump; it is
     # written only with a row, so it cannot say an unchanged row is still upstream.
     *(_SeenList("musicbrainz", table, f"musicbrainz.{table}", "UUID", "e.mbid", "mbid", "uuid") for table in _MUSICBRAINZ_SEEN_ENTITY_TABLES),
 )
@@ -247,7 +247,7 @@ def _seen_list_stale_function(seen: _SeenList) -> tuple[str, str]:
     `loader_seen.intact` still cannot purge from an emptied list.
 
     The anti-join reads only the row id, so for Discogs it can run as an index-only scan of the
-    primary key (864 MB for lux's releases, not its 16 GB heap: a reload that no longer touches
+    primary key (864 MB for production's releases, not its 16 GB heap: a reload that no longer touches
     unchanged rows leaves their pages all-visible). Only the few candidates it leaves are read
     from the heap for the age test.
     """

@@ -1,4 +1,4 @@
-"""The release and master title search side tables (gm-database-schema-fi4a, -nu0c)."""
+"""The release and master title search side tables."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-# ── Title search side tables (gm-database-schema-fi4a, gm-database-schema-nu0c) ──
-# Ranking a common title term ("love": 497k of 19.6M releases on lux) had to compute
+# ── Title search side tables ──
+# Ranking a common title term ("love": 497k of 19.6M releases on production) had to compute
 # `to_tsvector` for every match, which detoasts the whole `releases.data` document per match
 # (about 4.7 buffers each, 54 GB of toast). `public.release_search` stores that vector, one
 # narrow row per release, so a ranking reads the side table and touches `releases` only for
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # and filling a column rewrites every release row (19.6M new tuples, each inserted into every
 # index on `releases`), while the side table is created empty and filled without writing to
 # `releases` at all. See docs/architecture/search.md, "Release title search vector".
-# `public.master_search` is the same design for `masters` (gm-database-schema-nu0c), carrying
+# `public.master_search` is the same design for `masters`, carrying
 # the master's year for the decade facet as well; see "Master title search vector".
 #
 # Each side table is declared once, as a `_SearchSideTable`, and every statement below is
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 #
 # The capture functions are SECURITY DEFINER, so a role that may write the entity table needs
 # no grant on its side table. Existing rows are filled by `CALL public.<side>_backfill()`, which
-# the operator runs once; the initializer does not, because on lux it reads every document
+# the operator runs once; the initializer does not, because on production it reads every document
 # once, about a quarter of an hour for releases (see the architecture notes).
 
 
@@ -515,7 +515,7 @@ def _search_rollback_statements(table: _SearchSideTable) -> tuple[str, ...]:
     )
 
 
-# ── Release title search vector (gm-database-schema-fi4a) ──
+# ── Release title search vector ──
 # The vector is `RELEASE_TITLE_TSVECTOR` of the release's `data`, always: the expression
 # `idx_releases_fts` indexes, so ranks and their order are unchanged.
 RELEASE_SEARCH_TABLE = "public.release_search"
@@ -526,7 +526,7 @@ RELEASE_SEARCH_BACKFILL_LOCK_TIMEOUT = SEARCH_BACKFILL_LOCK_TIMEOUT
 _release_title_tsvector = _title_tsvector
 
 
-# ── Release search facet and filter attributes (gm-database-schema-1sle) ──
+# ── Release search facet and filter attributes ──
 # catalog-api's genre, decade and media facets, and every filtered release branch (year, genre,
 # media, country), read these from `releases` for every title match, detoasting `data` each
 # time. release_search carries each one as exactly the expression catalog-api evaluates, not a
@@ -573,9 +573,9 @@ _RELEASE_SEARCH_STATEMENTS: list[tuple[str, str]] = _search_statements(_RELEASE_
 RELEASE_SEARCH_ROLLBACK_STATEMENTS: tuple[str, ...] = _search_rollback_statements(_RELEASE_SEARCH)
 
 
-# ── Master title search vector (gm-database-schema-nu0c) ──
+# ── Master title search vector ──
 # catalog-api's master search branch and the masters half of its decade facet match with
-# `MASTER_TITLE_TSVECTOR` over `masters.data` (2.6M rows on lux, 2.4 GB of heap at about nine
+# `MASTER_TITLE_TSVECTOR` over `masters.data` (2.6M rows on production, 2.4 GB of heap at about nine
 # documents a page), so each match reads a heap page of whole documents. `public.master_search`
 # stores the vector and the master's year, so a ranking or a facet reads one narrow row per
 # match and `masters` only for the rows that survive its LIMIT. `year` is `MASTER_YEAR`

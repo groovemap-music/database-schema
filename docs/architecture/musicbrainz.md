@@ -23,7 +23,7 @@ natural key).
 
 Upgrade path: the initializer drops the index where it exists (a guarded `DROP INDEX IF EXISTS`) and
 never recreates it, so applying twice changes nothing. A drop takes a brief lock on the table; the
-table is empty on lux. Rollback is `CREATE INDEX idx_mb_rels_source ON musicbrainz.relationships
+table is empty on production. Rollback is `CREATE INDEX idx_mb_rels_source ON musicbrainz.relationships
 (source_mbid)`; nothing depends on it for correctness.
 
 Where the rest of the per-row cost sat when the natural key still stood, in bytes per row: `relationships_natural_key` 144,

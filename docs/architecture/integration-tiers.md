@@ -44,9 +44,35 @@ with. The script therefore gives the PostgreSQL container 256 MB of shared memor
 test-only `maintenance_work_mem` that build passes (never the ~2 GB the "Building the artist
 HNSW index" procedure below documents for production).
 
-No real engine in this tier runs without pgvector or on PostgreSQL 18. The initializer still
-supports both: PostgreSQL 18 remains the minimum, and a server without pgvector skips the
-vector table and its index. The unit tests cover that gate.
+## The supported minimum: PostgreSQL 18 without pgvector
+
+PostgreSQL 18 is the lowest version the schema supports (the built-in `uuidv7()` arrived in 18), and a
+server without pgvector skips the vector table and its index. The tier above runs neither, so a separate
+CI job, `PostgreSQL 18 minimum`, runs `just test-integration-minimum`. It is a caller-owned job beside the
+required one, and it is not part of the PostgreSQL 19 tier: that tier deselects the `minimum_engine` test
+file, so the two never run each other's tests.
+
+The recipe runs [`scripts/test-minimum-postgres.sh`](../../scripts/test-minimum-postgres.sh). It starts
+one container, the official `postgres:18-alpine` image pinned by digest (the pin `analytics-engine` uses),
+with no pgvector and no Neo4j, and it pulls the image the first time. It then reads `server_version_num`
+and stops if the major version is not the one it expects, and the test file asserts the same against
+`POSTGRES_EXPECTED_MAJOR`, so a run that reaches another version fails and cannot pass as the minimum. The
+tests (`tests/integration/test_minimum_postgresql.py`):
+
+- check that the server offers no `vector` extension;
+- apply the schema twice with `create_postgres_schema`, expect 0 failures each time, and compare a
+  fingerprint of the catalog (relations, columns, index, key, trigger and view definitions, and the
+  source of every function the schema owns) after the first and the second run: the second changes nothing;
+- compare the tables, columns, keys and indexes the apply built with `declared_columns.json`, minus the
+  tables that need pgvector, in the shape `key_shape` and `index_shape` reduce a definition to.
+
+Nothing in the comparison is skipped. If PostgreSQL 18 prints a key or index definition differently from
+19 (where the snapshot was made), the fix is to normalise that text in the comparison, never to skip a table.
+
+The script runs on another image already on the machine with `POSTGRES_MINIMUM_IMAGE` and
+`POSTGRES_MINIMUM_MAJOR` changed together and `INTEGRATION_PULL=never`, which is how it is proved on a
+workstation that holds only `postgres:19-alpine`. **That proves the script and the tests, not PostgreSQL 18.**
+The first run on PostgreSQL 18 is CI's.
 
 ## Running the Neo4j half alone
 
@@ -79,7 +105,7 @@ no `DROP`, `DELETE` or `TRUNCATE`. The tier checks the second pass against the f
 
 | Date | Commit | Tier | Result | Where |
 | --- | --- | --- | --- | --- |
-| 2026-12-31 | `b81647d` plus gm-database-schema-m7u9 | the PostgreSQL-only files of `tests/integration` (rerun takes no lock, plan, trigger guard, declared columns, unread index drops) on `postgres:19-alpine`, no pgvector | 32 passed | a throwaway container, removed afterwards |
+| 2026-12-31 | `b81647d` plus the m7u9 change | the PostgreSQL-only files of `tests/integration` (rerun takes no lock, plan, trigger guard, declared columns, unread index drops) on `postgres:19-alpine`, no pgvector | 32 passed | a throwaway container, removed afterwards |
 | 2026-12-31 | `b81647d` | `just test-integration`: PostgreSQL 19 with pgvector, and Neo4j (19:51 to 20:02 Pacific) | 288 passed in 602.57 s | [CI run 53084581068](https://github.com/groovemap-music/database-schema/actions/runs/53084581068) |
 
 The last row is the proof for the Neo4j and pgvector reruns: the full tier, on a commit whose statements

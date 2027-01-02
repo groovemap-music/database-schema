@@ -36,6 +36,13 @@ test-integration:
         .
     bash scripts/test-integration.sh
 
+# The supported minimum: applies the schema twice to the digest-pinned official PostgreSQL 18 Alpine
+# image (no pgvector, no Neo4j) and checks the result. A required CI job of its own, beside the
+# PostgreSQL 19 tier above; it pulls the image the first time. scripts/test-minimum-postgres.sh
+# documents the two variables that let it run on an image already on the machine.
+test-integration-minimum:
+    bash scripts/test-minimum-postgres.sh
+
 # The Neo4j half of the tier on its own, for a machine without the pgvector image or the network
 # its build needs. Runs the tests marked neo4j_only against the pinned Neo4j image, which must
 # already be present: it starts no PostgreSQL, builds nothing and pulls nothing. Not the merge gate.

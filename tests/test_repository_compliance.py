@@ -159,8 +159,10 @@ def test_the_caller_owned_pin_job_and_its_ownership_are_required(tmp_path: Path,
     indexed_fixture(tmp_path)
     target = tmp_path / path
     text = target.read_text()
-    assert text.count(before) == 1
-    target.write_text(text.replace(before, after))
+    # In ci.yml the mutation lands in the automation-pin job; the job after it is its own check.
+    head, marker, tail = text.partition("\n  # The supported minimum") if path.endswith("ci.yml") else (text, "", "")
+    assert head.count(before) == 1
+    target.write_text(head.replace(before, after) + marker + tail)
 
     result = subprocess.run(  # noqa: S603 - actual repository-owned checker in an isolated fixture
         [sys.executable, str(tmp_path / "scripts" / "check-repository.py")],

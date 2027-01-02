@@ -2,7 +2,7 @@
 
 `catalog-api`'s Identity Ledger works list and density routes used to compute every release
 item's event history on each request: a window function over all of `provider_aliases` joined
-to `catalog_items`, and only then the filter. gm-catalog-api-278z measured the default works
+to `catalog_items`, and only then the filter. catalog-api measured the default works
 list at 71.5 s p95 at 50% scale, against a 2 s budget, and no index helps, because each
 statement aggregates the whole history before it filters. Four tables in `public` now hold what
 those statements compute, and `catalog-api` reads rows from them instead. They are declared in
@@ -39,14 +39,14 @@ An *edition* is a release-kind item resolved one hop through an open supersessio
   every event type, and one per work and event type. `repaired_editions` counts editions with a
   `reattached`, `promoted`, or `reverted` event. Unique on `(event, work_id)`, and indexed on
   `(event, last_event DESC, work_id)` for the page and on `(work_id)` for the refresh.
-- `identity_ledger_work_summary_day` — **retired** (gm-database-schema-ahg8). It was the works
+- `identity_ledger_work_summary_day` — **retired**. It was the works
   list's rollup per UTC day, for windows of full days. catalog-api v0.15.2 reads
   `identity_ledger_work_events` (below) instead, so schema-init runs `DROP TABLE IF EXISTS` on it,
   which takes its two indexes along. A rebuild and a refresh no longer fill it, `identity_ledger_verify()`
   no longer recomputes it, and the rebuild request no longer checks it, so the upgrade requests no
-  rebuild. On lux it held 5.2M rows and 796 MB, and its fill was about 50 s of each full rebuild.
+  rebuild. On production it held 5.2M rows and 796 MB, and its fill was about 50 s of each full rebuild.
 - `identity_ledger_work_events (event, work_id, at, prev_at, next_at)` — the works list in a
-  `[since, until)` window (gm-database-schema-xq8r). One row per work, event filter, and distinct
+  `[since, until)` window. One row per work, event filter, and distinct
   instant at which any of the work's editions has an event of that filter. `event` is `'any'` or
   an event type, the filter set of `identity_ledger_work_summary` (no `'repaired'`). `prev_at` and
   `next_at` are the work's previous and next instant of the same filter, NULL at its first and its
@@ -55,7 +55,7 @@ An *edition* is a release-kind item resolved one hop through an open supersessio
 
   The retired day rollup could not answer a window cheaply: it is keyed per edition, so the window's
   `count(DISTINCT work)` and each work's last event in it group every row in range per work (8.1 s
-  on lux, 4.6 s from the raw events, against a 2 s budget). Here each work has exactly one row in a
+  on production, 4.6 s from the raw events, against a 2 s budget). Here each work has exactly one row in a
   window with `prev_at` before it, and exactly one with `next_at` after it:
 
   - **Total** for filter `F`: `count(*)` over `event = F`, `at >= since`, `at < until`, and
@@ -74,13 +74,13 @@ An *edition* is a release-kind item resolved one hop through an open supersessio
   to a `GROUP BY` over the events for every window over the fixture's instants: inside one day,
   across days, empty, and all time.
 
-  **Measured.** On lux, read-only, the fill's `SELECT` returns 5,183,076 rows (2,469,689 `'any'`)
+  **Measured.** On production, read-only, the fill's `SELECT` returns 5,183,076 rows (2,469,689 `'any'`)
   in 9.8 s. Locally on PostgreSQL 18 with 2.09M events and 2.44M parents (5.1M rows), a rebuild's
   insert takes 34 s, against 60 s for `work_summary` and 50 s for the since-retired `work_summary_day`. Nearly all of
   it is index maintenance: 4.8 s with no index. A first shape with a separate `(event, at)
   INCLUDE (prev_at)` index for the total took 49 to 53 s and 1,510 MB, against 34 s and 1,073 MB
   for one index. A refresh with 1,000 dirty works adds 60 to 95 ms; with 20,000, 1.8 to 2.0 s, where
-  the planner chooses a sequential scan for the delete in either shape (about 1.1 s). On lux that
+  the planner chooses a sequential scan for the delete in either shape (about 1.1 s). On production that
   is an estimated 30 to 55 s more per full rebuild, about 9 to 16% of the 354 s one takes today.
 - `identity_ledger_density (kind, month, type, dated_from, events)` — events per UTC month,
   type, and provenance for each of `release`, `master`, `artist`, and `label`. Unlike the
@@ -94,9 +94,9 @@ nullable). Only the refresh writes it, and it is empty until the first refresh.
 ## Maintained per item
 
 These four relations were materialized views through v0.6.3. `REFRESH` recomputes all history
-whether or not anything changed (45 s on lux to produce 4 rows, estimated 3 to 6 minutes at full
+whether or not anything changed (45 s on production to produce 4 rows, estimated 3 to 6 minutes at full
 size) and `CONCURRENTLY` then diffs every row, so a materialized view cannot cost less than its
-history. gm-database-schema-xen5 replaced them with tables of the same names, columns, column
+history. A later change replaced them with tables of the same names, columns, column
 types, and indexes, kept current per item.
 
 1. **Capture.** Statement-level `AFTER` triggers on the six sources append what changed to
@@ -250,10 +250,10 @@ rose 1.3 to 2.2 times at 10,000 and 100,000, where the batch itself is a large s
 catalog and sorts begin to spill. Maintenance and a rebuild cost about the same at 10% of the
 catalog dirty, which sets the threshold. `identity_ledger_verify()` reported `0, 0, 0` after each build and after the batches.
 These are synthetic rows without identifier aliases, so read them as a comparison, not as a
-forecast for lux. Lux's refresh was never timed on this build, because nothing has been applied there.
+forecast for production. Production's refresh was never timed on this build, because nothing has been applied there.
 
 **Space.** `identity_ledger_item_mints` is the largest table: 129 MB at 1.35M items, about 96 bytes
-an item, so about 2 GB at lux's 20.5M items and 5 to 6 GB at an estimated 60M. Density's old refresh
+an item, so about 2 GB at production's 20.5M items and 5 to 6 GB at an estimated 60M. Density's old refresh
 wrote 339 MB of temp per call at this scale for comparison. The log costs about 59 bytes a row and
 holds about two rows per changed item until a refresh drains it, so a load writing 100M rows
 without a refresh would hold about 6 GB; `catalog-api`'s staleness rule drains it every 6 hours.

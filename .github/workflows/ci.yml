@@ -47,3 +47,26 @@ jobs:
           persist-credentials: false
       - name: Verify every automation pin is the commit its release tag names
         run: python3 -I -B scripts/verify-automation-pin.py --verify
+
+  # The supported minimum, beside the PostgreSQL 19 tier the reusable job runs: the schema is applied
+  # twice to the digest-pinned official PostgreSQL 18 image, which has no pgvector, and compared with
+  # its declaration. The script fails if the server is not the version it expects.
+  postgres-minimum:
+    name: PostgreSQL 18 minimum
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned repository tools
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: true
+          cache: true
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - name: Apply the schema twice on PostgreSQL 18 without pgvector
+        run: just test-integration-minimum

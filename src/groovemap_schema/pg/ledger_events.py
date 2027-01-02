@@ -5,19 +5,19 @@ from __future__ import annotations
 from groovemap_schema.pg._sql import _sql_literal
 
 
-# ── The Identity Ledger, precomputed (epic gm-database-schema-k8e9) ──────────
+# ── The Identity Ledger, precomputed ──────────
 # catalog-api's Identity Ledger works list and density routes
 # (`api/queries/identity_ledger_queries.py`) computed every release item's
 # event history on each request: a window function over all of
 # `provider_aliases` joined to `catalog_items`, and only then the filter.
-# gm-catalog-api-278z measured the default works list at 28.5 s p95 at 25%
+# catalog-api measured the default works list at 28.5 s p95 at 25%
 # scale and 71.5 s at 50%, against a 2 s budget, and no index helps, because
 # each statement aggregates the whole history before it filters.  Four tables
 # hold what those statements compute, so a request reads rows instead of
 # history.
 #
-# They were materialized views until gm-database-schema-xen5.  REFRESH recomputes
-# all history whether or not anything changed (45 s on lux to produce 4 rows,
+# They were materialized views until a later change.  REFRESH recomputes
+# all history whether or not anything changed (45 s on production to produce 4 rows,
 # estimated 3 to 6 minutes at full size), and CONCURRENTLY then diffs every row,
 # so no definition of a materialized view can cost less than its history.  They
 # are now tables of the same names, columns, and indexes, maintained per item.

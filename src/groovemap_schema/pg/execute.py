@@ -67,10 +67,10 @@ async def _execute_schema_statements(cursor: Any, statements: Iterable[tuple[str
     return success_count, failure_count
 
 
-# ── Schema init under a long transaction (gm-database-schema-anui) ──
+# ── Schema init under a long transaction ──
 # `CREATE INDEX IF NOT EXISTS` takes SHARE on the table before it finds the index exists, and
 # `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes ACCESS EXCLUSIVE before it finds the column, so
-# a no-op init waited behind the rarity writer's one transaction (1.4-1.8 h on lux), and the queued
+# a no-op init waited behind the rarity writer's one transaction (1.4-1.8 h on production), and the queued
 # ALTER stalled every later reader of the table for the whole wait (measured 2.96 / 9.96 / 30.02 s
 # for 3 / 10 / 30 s waits). Two controls, neither of which changes what the schema is:
 #
@@ -263,8 +263,9 @@ async def _execute_schema_statements_bounded(
                 skipped = len(pending) - position - 1
                 logger.error(
                     "❌ Schema init stopped at '%s': it waited %d x %d ms for a lock held by another transaction "
-                    "(typically the rarity job); %d later statement(s) were not attempted. Re-run the init when "
-                    "that transaction has ended; see docs/architecture.md, 'Schema init and a running rarity job'.",
+                    "(typically a long-running writer such as the rarity job, which holds a transaction on the object "
+                    "this statement changes); %d later statement(s) were not attempted. Re-run the init when "
+                    "that transaction has ended; see docs/architecture/initializer.md, 'Schema init and a running rarity job'.",
                     name,
                     attempts,
                     lock_timeout_ms,

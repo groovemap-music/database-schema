@@ -25,6 +25,7 @@ from groovemap_schema.declared_columns import (
     Drift,
     catalog_from_rows,
     compare_columns,
+    index_extensions,
     is_newer,
     load_declared_columns,
     parse_declared_columns,
@@ -411,6 +412,46 @@ class TestKeysAndIndexes:
         keys = {"public.users": [*self.KEYS["public.users"], "UNIQUE (nickname)"]}
         indexes = {"public.users": {**self.INDEXES["public.users"], "idx_added_by_a_newer_release": "users USING gin (tags)"}}
         assert self._compare(keys, indexes) == []
+
+    def test_an_index_that_needs_an_extension_is_expected_only_while_it_is_installed(self) -> None:
+        trigram = "users USING gin (name gin_trgm_ops)"
+        declared = {
+            "public.users": USERS._replace(
+                keys=(),
+                indexes={"idx_users_name_trgm": trigram, "idx_users_created": "users USING btree (created_at)"},
+                index_extensions={"idx_users_name_trgm": "pg_trgm"},
+            )
+        }
+        present = {"public.users": {"idx_users_created": "users USING btree (created_at)"}}
+        without, _ = compare_columns(declared, _catalog(), set(), {}, present)
+        assert [str(drift) for drift in without] == []
+        installed, _ = compare_columns(declared, _catalog(), {"pg_trgm"}, {}, present)
+        assert [str(drift) for drift in installed] == ["public.users: index idx_users_name_trgm is missing (or invalid)"]
+        # With the extension the index, when present, must still match its definition.
+        wrong = {"public.users": {**present["public.users"], "idx_users_name_trgm": "users USING gin (email gin_trgm_ops)"}}
+        mismatched, _ = compare_columns(declared, _catalog(), {"pg_trgm"}, {}, wrong)
+        assert [str(drift) for drift in mismatched] == [
+            f"public.users: index idx_users_name_trgm is users USING gin (email gin_trgm_ops), declared {trigram}"
+        ]
+
+    def test_the_snapshot_records_the_extension_each_index_needs_from_its_definition(self) -> None:
+        declared = load_declared_columns()
+        for name, relation in declared.items():
+            assert (relation.index_extensions or {}) == index_extensions(relation.indexes or {}), name
+        assert declared["graph.genre"].index_extensions == {"genre_name_trgm": "pg_trgm"}
+        assert declared["graph.style"].index_extensions == {"style_name_trgm": "pg_trgm"}
+
+    @pytest.mark.parametrize(
+        ("definition", "extension"),
+        [
+            ("graph.genre USING gin (name gin_trgm_ops)", "pg_trgm"),
+            ("t USING gist (name gist_trgm_ops)", "pg_trgm"),
+            ("t USING hnsw (embedding halfvec_cosine_ops)", "vector"),
+            ("t USING btree (name)", None),
+        ],
+    )
+    def test_the_needed_extension_is_read_from_the_definition(self, definition: str, extension: str | None) -> None:
+        assert index_extensions({"i": definition}) == ({} if extension is None else {"i": extension})
 
     def test_a_relation_that_declares_no_keys_or_indexes_is_not_checked_for_them(self) -> None:
         mismatches, _ = compare_columns({"public.users": USERS}, _catalog(), set(), {}, {})

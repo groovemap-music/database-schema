@@ -37,7 +37,7 @@ edit the module named for its table below:
   daily per-dimension rollup of `activity` events and impressions, keyed by
   `summary_date`, `dimension`, and `dimension_key`);
 - the Genre Atlas insight tables, all written by analytics-engine (design spike
-  `gm-design-4804`, recommendation for B) and read by catalog-api:
+  the Genre Atlas design, recommendation for B) and read by catalog-api:
   - `style_year_counts`: release and master counts per style and year, keyed by `(style, year)`,
     from which the style lifecycle stages are computed;
   - `genre_year_counts`: release counts per genre and year, keyed by `(genre, year)`, from which

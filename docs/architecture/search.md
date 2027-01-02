@@ -5,7 +5,7 @@
 catalog-api's search ranks every release whose title matches, because exact top results need a
 rank for each. Ranking by `ts_rank(to_tsvector('english', COALESCE(data->>'title', '')), q)`
 recomputes the vector from the document, which detoasts the whole `releases.data` per match: on
-lux, 'love' matches 497k of 19.6M releases and costs 16.6 s first and 4.1 s repeated, 2.33M of
+production, 'love' matches 497k of 19.6M releases and costs 16.6 s first and 4.1 s repeated, 2.33M of
 the route's 2.4M buffers (about 4.7 per match; the table carries 54 GB of toast).
 
 `public.release_search (release_id VARCHAR PRIMARY KEY, title_tsv TSVECTOR NOT NULL)` stores
@@ -45,7 +45,7 @@ loaders' `TRUNCATE releases` fail.
 blocked; writers wait. It is held for the catalog change only, 4 to 9 ms on the populated sample,
 whatever the table's size. Like every init statement, it waits for an in-flight writer at most the
 initializer's 2 s lock timeout per attempt. A reapply finds all four triggers present and takes no
-lock. Nothing else in the change locks `releases` beyond a read's ACCESS SHARE. (gm-database-schema-1sle added a fifth trigger and five more columns; see
+lock. Nothing else in the change locks `releases` beyond a read's ACCESS SHARE. (the facet change added a fifth trigger and five more columns; see
 [Release search facet and filter attributes](#release-search-facet-and-filter-attributes).)
 
 **Backfill.** Run `CALL public.release_search_backfill();` once, outside a transaction block, as the
@@ -76,7 +76,7 @@ missing, no vector without a release, none stale. Its `stale` count recomputes e
 reads every document once, as pass 1 does.
 
 **Measured.** On PostgreSQL 18.6, against a 2M-row Discogs-shaped sample: heap 1.25 GB, toast
-4.79 GB (2.5 KB per row; lux has 2.75 KB), and 'love' in 51,144 titles. This is catalog-api's
+4.79 GB (2.5 KB per row; production has 2.75 KB), and 'love' in 51,144 titles. This is catalog-api's
 release branch with its cap of 40:
 
 | | Before (`idx_releases_fts`) | After (`release_search`) |
@@ -87,8 +87,8 @@ release branch with its cap of 40:
 | a 66-match term: statement buffers, warm | 1,091, 5.1 ms | 874, 3.0 ms |
 
 The backfill took 65 s for 2M rows with a warm OS cache and 97 s with every cache dropped, which
-extrapolates to 11 to 16 minutes for lux's 19.6M. Pass 2 took 5 s, about a minute at lux scale.
-At lux scale the side table holds about 1.6 GB of heap, 0.3 GB of GIN and 0.7 GB of primary key.
+extrapolates to 11 to 16 minutes for production's 19.6M. Pass 2 took 5 s, about a minute at production scale.
+At production scale the side table holds about 1.6 GB of heap, 0.3 GB of GIN and 0.7 GB of primary key.
 
 The triggers add to a 1000-row loader statement about 28 ms for a changed-document upsert (156 to
 184 ms), 12 ms for an insert, and 12 ms for the stale-row purge. An `updated_at` refresh shows no
@@ -110,7 +110,7 @@ them took), then the functions, the procedure and the table. No `releases` row i
 
 catalog-api's master search branch, its year-filtered form and the masters half of the decade
 facet all match with `to_tsvector('english', COALESCE(data->>'title', ''))` over `masters.data`.
-Every match then reads the master's heap row, a page of about nine whole documents. On lux,
+Every match then reads the master's heap row, a page of about nine whole documents. On production,
 'love' matches 71,692 of 2.6M masters, and the ranked branch reads 69,224 buffers for them (0.97
 per match): 118 ms warm and 0.78 s cold. Masters are rarely toasted (188 MB of toast against 2.4
 GB of heap), so the cost is the wide heap rather than detoasting.
@@ -121,7 +121,7 @@ holds one narrow row per master, under the GIN index `idx_master_search_title_ts
 ranks and their order are unchanged. `year` is `MASTER_YEAR`, `data->>'year'` verbatim, as
 text. catalog-api's `(year)::int` filter and its `'^[0-9]{4}$'` decade test therefore apply to
 it unchanged, and no document value can make a capture fail, as a cast in a trigger could. It is
-NULL only where the document has no year (6.9% of lux's masters). `idx_masters_fts` stays until
+NULL only where the document has no year (6.9% of production's masters). `idx_masters_fts` stays until
 catalog-api no longer reads it.
 
 **One implementation for both tables.** `release_search` and `master_search` are each declared
@@ -135,7 +135,7 @@ written. With two carried columns, a capture upsert writes only when the vector 
 changed, and the drift's `stale` count compares both. An upsert of an unchanged document
 rewrites nothing.
 
-Two engine changes from gm-database-schema-1sle hold here too (see [Release search facet and filter
+Two engine changes from the facet change hold here too (see [Release search facet and filter
 attributes](#release-search-facet-and-filter-attributes)). Every statement reads a master's document
 once rather than once per carried column, and the backfill's heap pass rewrites a row whose values
 differ rather than skipping it, so it also repairs stale rows. The measurements below were taken
@@ -150,14 +150,14 @@ and a reapply finds the triggers present and takes no lock on `masters`. Nothing
 **Backfill.** Run `CALL public.master_search_backfill();` once, outside a transaction block, as
 the schema owner, then check that `SELECT * FROM public.master_search_drift();` returns `(0, 0,
 0)`. It works as `release_search_backfill()` does. On the
-2.6M-row sample, about lux's size, it took 53 s with every cache dropped and 48 s warm, so expect
-about a minute on lux. The drift check took 7 s (19 s without parallel workers). The side
+2.6M-row sample, about production's size, it took 53 s with every cache dropped and 48 s warm, so expect
+about a minute on production. The drift check took 7 s (19 s without parallel workers). The side
 table holds 228 MB of heap (91 bytes a row), 41 MB of GIN and 92 MB of primary key.
 
-**Measured.** On PostgreSQL 18.6, against a 2.6M-row masters sample shaped like lux's
+**Measured.** On PostgreSQL 18.6, against a 2.6M-row masters sample shaped like production's
 (`generate.py`): 2.5 GB of heap, stored documents p50 816 / p90 1640 / p99 2347 bytes against
-lux's 771 / 1559 / 2438, and 'love' in 71,189 titles against lux's 71,692. Today's 'love' ranked
-branch reads 74,702 buffers on the sample, against 69,224 on lux. These are catalog-api's
+production's 771 / 1559 / 2438, and 'love' in 71,189 titles against production's 71,692. Today's 'love' ranked
+branch reads 74,702 buffers on the sample, against 69,224 on production. These are catalog-api's
 statements in `before.sql` and `after.sql`: the master branch with its cap of 40, the same branch
 with `year_min = 1990`, and the decade facet's masters half.
 
@@ -186,7 +186,7 @@ at most 864 ms during it, against 20 ms and 322 ms without it. The scripts are i
 [`docs/audits/2026-11-08-master-title-search-vector`](../audits/2026-11-08-master-title-search-vector/README.md).
 
 **Rollout and rollback.** The change is additive: apply the schema, run the backfill, check the
-drift, then switch catalog-api's master statements to `master_search` (gm-catalog-api-2jka).
+drift, then switch catalog-api's master statements to `master_search`.
 For a term with more than 10,000 matches, the decade facet's masters half then counts a
 different 10,000 masters: its LIMIT has no ORDER BY, and the side table is in a different
 physical order. That sample is as arbitrary as today's. To roll back, first move catalog-api
@@ -199,7 +199,7 @@ nothing of `release_search` is.
 The title vector made unfiltered ranking cheap, but the rest of catalog-api's search still read
 `releases` for every title match. The genre, decade and media facets, and every filtered release
 branch (year, genre, media, country), detoast `releases.data` once per match, and once more for
-each key they read. On lux, the genre facet for 'love' reads 49,018 buffers for its 10,000 matches
+each key they read. On production, the genre facet for 'love' reads 49,018 buffers for its 10,000 matches
 (4.9 per match, 382 ms warm).
 
 `release_search` now carries those inputs as well, so a facet or filtered branch reads only the
@@ -220,7 +220,7 @@ loader write, fail.
 `media_mediums` lists every value the path filter compares with `$m`: lax jsonpath unwraps one
 level of array on both sides, so `?` on the list matches exactly the releases the path filter
 matches. It is NULL exactly when `media` is, and `[]` for a block with no items. Year is TEXT, as
-`master_search.year` is (gm-database-schema-nu0c), so the two halves of the decade facet stay alike.
+`master_search.year` is, so the two halves of the decade facet stay alike.
 An integration test compares every clause row by row, three-valued, over documents and media
 blocks of every shape (scalars, nulls, nested arrays, missing keys), and the facets value by value.
 
@@ -260,8 +260,8 @@ move catalog-api back first. The columns can stay: nothing else reads them. The 
 `RELEASE_SEARCH_ROLLBACK_STATEMENTS`, which now also drops the media trigger and its function.
 
 **Measured.** On PostgreSQL 18, against a 500k-row Discogs-shaped sample with media blocks: heap and
-toast 1.8 GB, 9.5 rows per heap page (lux: 9.2), 'love' in 12,704 titles, 'rock' in 2,309,
-'paradise' in 1,136. All warm. Lux's 'love' has 497k matches, so its capped facets read 10,000.
+toast 1.8 GB, 9.5 rows per heap page (production: 9.2), 'love' in 12,704 titles, 'rock' in 2,309,
+'paradise' in 1,136. All warm. Production's 'love' has 497k matches, so its capped facets read 10,000.
 
 | Statement, 'love' | `releases` today | `release_search` | Fewer buffers |
 | --- | --- | --- | --- |
@@ -285,10 +285,10 @@ facets were identical over both tables for all three terms.
 | A fresh v0.11.0 fill of the same rows, for comparison | 13.5 s |
 | `release_search_drift()` afterwards | 13.7 s, `(0, 0, 0)` |
 
-At 0.28 s per batch, lux's 2.08M heap pages make about 2,079 batches, about 10 minutes warm. Expect
+At 0.28 s per batch, production's 2.08M heap pages make about 2,079 batches, about 10 minutes warm. Expect
 more cold: fi4a's cold fill ran 1.5 times its warm one. A writer of `release_search` waits at most
 one batch per statement. Every existing row gets a new version, so the side table grows by about
-its own size (114 MB here, after a v0.11.0 table of 81 MB; lux's is 1.6 GB today). A plain VACUUM
+its own size (114 MB here, after a v0.11.0 table of 81 MB; production's is 1.6 GB today). A plain VACUUM
 makes the old versions reusable. With concurrent loader-shaped writes (changed documents, changed
 genres and country, a media backfill, `updated_at` refreshes, deletes, inserts) during the
 backfill, no statement failed and drift afterwards was `(0, 0, 0)`. A round of those writes took

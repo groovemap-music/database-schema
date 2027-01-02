@@ -55,8 +55,8 @@ dated release still gets `NULL`. The old form was a correlated subquery per tag 
 `> 0`, so `0`, `0000`, empty, padded and text years behave as before; the integration test runs both
 bodies on the same malformed years and requires identical rows. On PostgreSQL 18 with 120,000
 releases carrying one to three genres and styles: genre 1,041 ms to 135 ms, style 2,738 ms to 80 ms
-(about 8 times and 34 times). The audit measured over 120 s against 33.7 s on lux at 3.97M releases;
-the lux acceptance (35 s or less, identical values) is not reproduced here.
+(about 8 times and 34 times). The audit measured over 120 s against 33.7 s on production at 3.97M releases;
+the production acceptance (35 s or less, identical values) is not reproduced here.
 
 **Upgrade path.** Function and loader text only, no table change. The loader's `COUNTER_BODIES` in
 `discogs-sql-loader` (`tableinator/graph_counters.py`) holds the same two bodies and must take the
@@ -84,7 +84,7 @@ that this schema does not publish. The contract records them under
 standard as the counter parity claim: nothing is both published and Neo4j-only.
 
 **Decision: Neo4j-only.** No relational reader of any of them is known, and publishing the edge
-would add a relation of about 5.0 million rows (the distinct label-style pair count from Postgres; lux has no `HAS_STYLE` edges yet) with no reader and no writer.
+would add a relation of about 5.0 million rows (the distinct label-style pair count from Postgres; production has no `HAS_STYLE` edges yet) with no reader and no writer.
 Publishing later is additive; the table below names the shape each would take.
 
 | Neo4j | Carried as | If published later |
@@ -116,12 +116,12 @@ On the relational side it is two relations in two key spaces. `graph.member_of` 
 and keyed on Discogs artist ids. The MusicBrainz half lives in `musicbrainz.relationships`,
 keyed on MBIDs, and reaches a Discogs id only through `musicbrainz.artists.discogs_artist_id`.
 
-**The half that is missing is the larger half.** Spike gm-database-schema-gkt.1 measured the
+**The half that is missing is the larger half.** The procedural pathfinder spike measured the
 split on the production-scale catalog: 22,577 directed rows from Discogs against 36,189 from
 MusicBrainz, so 61.6% of the `MEMBER_OF` edge class has MusicBrainz provenance. A path or alias
 traversal that reads `graph.member_of` alone does not return the paths the Cypher it replaces
 returns — it returns a different, smaller answer, silently. Both spikes reached the same
-conclusion independently: gm-database-schema-9c8.3's `augment.sql` prototyped exactly this
+conclusion independently: the variable-length paths spike's `augment.sql` prototyped exactly this
 union so the two engines would hold the same graph, and gkt.1 records it as "not optional".
 
 So the key-space crossing is resolved once, at build time, into a materialized artist-to-artist
@@ -180,12 +180,12 @@ undirected degree. It buys exactly two things, and both are ordering decisions r
 access paths: which side of a bidirectional search to expand next, and which vertex of that
 side's frontier to expand first. **Neither changes an answer.**
 
-Spike gm-database-schema-gkt.1 measured it. Expanding the smaller-degree frontier first
+The procedural pathfinder spike measured it. Expanding the smaller-degree frontier first
 removed the distance-5 variance outright — 1,774 ms down to 334 ms — with every path it
 returned unchanged. It does not help distance 6 and made it slightly worse, so this is a
 variance reducer and must not be sold as a fix. What makes it worth building anyway is the
 price. One bigint per vertex is **97 MB** at catalog scale. The dense adjacency copy the
-earlier spike gm-database-schema-9c8.3 priced is **1,649 MB**, kept current against a growing
+the earlier variable-length paths spike priced is **1,649 MB**, kept current against a growing
 catalog, for 1.3× to 1.4×, and that spike's own verdict did not turn on it. Build the cheap
 one.
 
@@ -210,7 +210,7 @@ of text. The alphabet is the spike's own.
 | `s` | style |
 
 **It sums both directions of ten relations**, which are the traversal surface and nothing
-else: the eight Discogs relations spike gm-database-schema-9c8.1's `materialize.sql` indexes
+else: the eight Discogs relations that the graph-table performance spike's `materialize.sql` indexes
 both ways — `by_artist`, `master_by_artist`, `on_label`, `in_genre`, `in_style`,
 `master_in_genre`, `master_in_style`, `derived_from` — plus the two artist-to-artist ones,
 `alias_of` and [the MEMBER_OF union](#the-member_of-union). Those are the six relationship
@@ -296,7 +296,7 @@ graph.find_shortest_path(
 ) RETURNS TABLE (found boolean, depth int, nodes text[], rels text[])
 ```
 
-It is spike gm-database-schema-gkt.1's prototype, ported with the argument that makes it
+It is the procedural pathfinder spike's prototype, ported with the argument that makes it
 correct. It reads the ten relations [the per-vertex degree](#the-per-vertex-degree) sums,
 undirected, so MEMBER_OF crosses both provenances through
 [the union](#the-member_of-union) and never `graph.member_of` alone. It writes no graph
@@ -317,7 +317,7 @@ other three columns null, where the Cypher returns no row at all.
 
 ### Why a procedural body
 
-Spike gm-database-schema-9c8.3 measured three level-synchronous searches and concluded that
+The variable-length paths spike measured three level-synchronous searches and concluded that
 what separates PostgreSQL from Neo4j here is not storage and not the index but that "Neo4j's
 shortest-path expander can stop in the middle of a level and a SQL statement cannot". That is
 true of a SQL statement. It is not true of a PL/pgSQL loop.
@@ -421,11 +421,11 @@ because it interpolates the number as a literal and an unbounded value produces 
 bidirectional search, and this clamps so the replacement cannot be asked for something the
 Cypher would have refused.
 
-**This is not the spike's recommendation.** gm-database-schema-gkt.1 recommended a cap of 4,
+**This is not the spike's recommendation.** The procedural pathfinder spike recommended a cap of 4,
 and called it its strongest single recommendation: at cap 10 a distance-6 pair costs 4.1 s on
 its cloud machine against 10.5 ms at cap 4, and nothing in this catalog is answerable at 5 or 6
 inside the request budget on either engine. The owner chose 10 anyway, for exact parity with
-the Cypher this replaces — a caller that asks for 10 today gets the answer for 10 — and accepts
+The Cypher this replaces — a caller that asks for 10 today gets the answer for 10 — and accepts
 seconds beyond depth 4 for it. Lowering the default is a change to the callers' contract rather
 than to this function, and the spike's argument for making it is on the record.
 
@@ -456,7 +456,7 @@ row. As with `graph.find_shortest_path`, the relationship array reports `BY`, `O
 `ALIAS_OF`, `MEMBER_OF`, or `DERIVED_FROM`, never the MEMBER_OF provenance.
 
 `hops` is clamped to `[1, 3]`, with a default of 2. The upper bound is intentionally the
-product's existing Explore cap: spike gm-database-schema-gkt.1 measured the procedural
+product's existing Explore cap: the procedural pathfinder spike measured the procedural
 `*1..3` walk at 14.9 ms p95 locally and 48.7 ms p95 on its cloud machine, so it did not find a
 reason to reduce the supported depth. Raising the cap is a separate performance decision the
 spike did not measure.

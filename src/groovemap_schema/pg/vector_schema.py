@@ -121,7 +121,7 @@ _CREATE_EMBEDDING_PIPELINE_ROLE_STATEMENT = (
 # without USAGE on the schema the role gets "permission denied for schema
 # public" even with the table privilege. A stock database grants USAGE on
 # `public` to PUBLIC, so this only matters where that default was revoked
-# (lux's shared server). USAGE is a schema-level gate, not a privilege on any
+# (production's shared server). USAGE is a schema-level gate, not a privilege on any
 # relation, so it grants the role no object access by itself. The role gets
 # nothing on `insights`, `musicbrainz`, or any other schema. Outside the
 # pipeline's own tables (the embedding and similarity tables, granted separately

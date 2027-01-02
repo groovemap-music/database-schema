@@ -42,7 +42,7 @@ container), and is named `ghcr.io/groovemap-music/database-schema` when released
 
 Several initializers may run at once against one database: a restart loop, two replicas, or a
 manual run during a deploy. Every one of them exits 0 and the schema they leave is the one a single
-run builds. Until gm-database-schema-pngu that was not so. `IF NOT EXISTS` does not cover two
+run builds. Until an earlier fix that was not so. `IF NOT EXISTS` does not cover two
 sessions creating the same object at the same moment: both see it missing, both create it, and the
 loser fails on a catalog unique index. Three processes started together against a missing database
 left two exiting 1 at `Failed to ensure PostgreSQL database exists`. Against an empty database all
@@ -81,19 +81,22 @@ uncontended run. On the code before this change it reproduces the failures above
 ### Declared columns and the applied version
 
 Every PostgreSQL statement is idempotent: `CREATE TABLE IF NOT EXISTS` and `ADD COLUMN IF NOT
-EXISTS` skip an object that exists, whatever shape it has now. Until gm-database-schema-b7rw a
+EXISTS` skip an object that exists, whatever shape it has now. Until the version record existed a
 rerun therefore left a hand-altered column as it was and still exited 0. The ship-readiness judge
 made `users.hashed_password` nullable, retyped `users.email` to `text`, dropped
 `artists.updated_at`'s default and dropped `extraction_history_source_check`. The rerun reported
 `495 succeeded, 0 failed`. The check constraint came back, because its statement probes for it,
 but the other three stayed wrong. Nor did the database record which package had applied it.
 
-- **Keys and indexes (gm-database-schema-ri3i).** The same read also covers each declared table's
+- **Keys and indexes.** The same read also covers each declared table's
   primary, unique and foreign keys and its indexes, because `CREATE INDEX IF NOT EXISTS` keeps an
   index of the same name whatever it indexes. A key is its kind and columns
   (`FOREIGN KEY (user_id) REFERENCES users(id)`), not its constraint name, `ON DELETE` action or
   deferrability. An index is its name and `pg_get_indexdef` without the name. A missing key, a
-  missing (or invalid) index and a changed index are failures; an extra one never is. An
+  missing (or invalid) index and a changed index are failures; an extra one never is. The snapshot
+  records, for each index whose definition uses an operator class an extension provides
+  (`gin_trgm_ops`, the pgvector classes), that extension, and the index is expected only while the
+  extension is installed, as a relation with `requires_extension` is; `--plan` uses the same rule. An
   installation any release since v0.1.2 built passes after the run: the older differences (a
   missing `graph.issued_on` key, `credited_on_role_category` on another column, indexes added
   since) are repaired by the migrations in the run. The snapshot entries for the tables only a
@@ -142,7 +145,7 @@ untouched. Once the columns are restored by hand it succeeds again.
 
 ## Schema init and a running rarity job
 
-The rarity writer holds one transaction open for 1.4-1.8 hours on lux (gm-catalog-api-usmt).
+The rarity writer holds one transaction open for 1.4-1.8 hours on production.
 Schema init used to wait for it, and worse, make every rarity reader wait too:
 `CREATE INDEX IF NOT EXISTS` takes `SHARE` on the table before it finds the index exists, and
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes `ACCESS EXCLUSIVE` before it finds the column.
@@ -167,7 +170,7 @@ Two changes, neither of which changes what the schema is:
    lock on `insights.release_rarity` or any other table those statements name. The probe reads
    statement text, so every statement in `_schema_statements()` is a plain string, never a
    `psycopg.sql` composition; a composed statement would be sent on every run. Until
-   gm-database-schema-3o3j the Discogs `artists`, `labels`, `masters` and `releases` indexes and
+   the entity-index change the Discogs `artists`, `labels`, `masters` and `releases` indexes and
    `gm_item_id` columns were composed, so a re-run stopped behind any open reader or writer of
    those four tables, such as a backup or the loader.
 2. **What is sent runs under a `lock_timeout`.** The session sets `lock_timeout` to 2000 ms

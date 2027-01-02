@@ -128,7 +128,7 @@ by the embedding pipeline's monthly recompute. ADR 0013's build-memory precondit
 the fix it requires: "Initial builds and rebuilds raise [`maintenance_work_mem`] to about 2 GB
 for that session only and revert it. No standing memory setting changes."
 
-**Sizing note (gm-analytics-engine-ieu.3, 2026-09-26):** ADR 0013's own ~2 GB figure undersizes a
+**Sizing note (analytics-engine, 2026-09-26):** ADR 0013's own ~2 GB figure undersizes a
 full month's build at today's catalog scale. A live measurement of the full-scale artist HNSW
 build (6.87M rows, `halfvec(128)`, `m = 16`, `ef_construction = 64`) at `maintenance_work_mem =
 2GB` fell into the disk-spilling slow mode this section describes partway through — around 3.4M
@@ -205,8 +205,8 @@ uses the default.
 
 ### Serving kNN through the monthly refresh: per-version partial indexes
 
-**Maintainer decision, 2026-09-25 (gm-database-schema-19g5):** the whole-table index and "The
-bulk-recompute load order" below leave `catalog-api`'s kNN retrieval (gm-catalog-api-2zsq, not yet
+**Maintainer decision, 2026-09-25:** the whole-table index and "The
+bulk-recompute load order" below leave `catalog-api`'s kNN retrieval (catalog-api, not yet
 started) without a usable index for the entire monthly load — a full sequential scan of 1M+
 `halfvec` rows, or reads blocked behind whichever the drop/rebuild window happens to be. That gap
 is avoidable because `analytics-engine`'s monthly FastRP recompute never overwrites a

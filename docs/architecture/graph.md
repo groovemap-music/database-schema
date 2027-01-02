@@ -20,10 +20,10 @@ nothing calls it and applying the schema still writes nothing — and what it wr
 authoritative.
 
 Twenty of the tables replaced a view that computed the same rows on every read. Spike
-gm-database-schema-9c8.1 measured those views and found every hot edge re-unnesting a JSONB
+The graph-table performance spike measured those views and found every hot edge re-unnesting a JSONB
 document per query, unable to carry an index, and — because a view cannot be probed from its
 target end — reproducing a sequential scan on the traversal direction the ported Cypher uses
-most. Spike gm-database-schema-9c8.2 Table 2 and Table 3 fix the shapes, keys, indexes, and
+most. The Cypher coverage spike Table 2 and Table 3 fix the shapes, keys, indexes, and
 owners; this schema follows them and does not invent one. Seven further tables hold the
 counters the graph enrichers compute in a post-import pass, which a graph declared over views
 had nowhere to put. The twenty-eighth is `graph.artist_member_of`, the
@@ -349,19 +349,19 @@ it here would key the vertex differently from the node it mirrors. The whole nam
 and the key is enforced over its hash, because the name has no upper bound; see
 [Keys over free text](graph-keys.md#keys-over-free-text). `graph.person` reads both
 `releases.data->'extraartists'` and `->'tracklist'[].extraartists` (and their `sub_tracks`,
-gm-database-schema-ug3v) so a person credited only on a track, never on the release itself,
+the track-level source) so a person credited only on a track, never on the release itself,
 is still a `:Person` row rather than a `graph.track_credited_on` edge referencing a vertex this
 relation never publishes.
 
 ## Track credits and track performers
 
-Follow-up from gm-analytics-engine-ieu (maintainer decision 2026-09-25). `graphinator` has
+Follow-up from the analytics-engine pipeline (maintainer decision 2026-09-25). `graphinator` has
 never projected a track into Neo4j — `graph.credited_on` and `graph.by_artist` above are
 release-level only — but the FastRP embedding pipeline in `analytics-engine` needs the credit
-and performer edges Discogs states per track and sub-track. Spike gm-analytics-engine-ieu.2
+and performer edges Discogs states per track and sub-track. The analytics-engine spike
 sized the gap on the 2026-08 dump: full credit scope reaches ~96.5M edges against 51.0M
 release-level, and track performers alone are 24,370,971 edges naming 1,271,244 artists beyond
-the release's own credit. Companion bead gm-discogs-sql-loader-b2a writes the rows into the two
+the release's own credit. The discogs-sql-loader writes the rows into the two
 relations this bead declares; `graph.bootstrap_fill()` also fills them, from the same
 `tracklist` and `sub_tracks` shape that loader reads, so an environment can be populated once
 before that loader has run, exactly like every other loader-owned table (see
@@ -422,7 +422,7 @@ access pattern is a block read walking release by release, not the person- or ar
 `graph.track_credited_on` also carries the
 `(role_category, release_id, track_ordinal, sub_track_ordinal)` fan-out index `credited_on`
 carries on `(role_category, release_id)`, for the categorized block reads spike
-gm-analytics-engine-ieu.2 calls for — `role_category` is the same generated column, over the same
+the analytics-engine spike calls for — `role_category` is the same generated column, over the same
 `graph.credit_role_category(role)`, so a track credit's category is computed by the identical
 rule a release-level one is. `graph.track_by_artist` needs no equivalent, mirroring
 `graph.by_artist`.

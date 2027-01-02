@@ -5,7 +5,7 @@ REPLACE`), so a rerun skips an object that exists, whatever shape it has now. A 
 nullability or default was changed by hand (or by a half-finished migration) therefore survived
 every later init, and the init still exited 0. Deployment reads that exit status as "the database
 matches this schema", so after the apply the initializer reads the catalog and compares every
-declared column with it (gm-database-schema-b7rw).
+declared column with it.
 
 The declared shape is `declared_columns.json`, a snapshot of the catalog a clean apply builds,
 packaged with this module. It is written from a real engine, not parsed from the SQL, because the
@@ -16,7 +16,7 @@ columns. After a schema change, regenerate it with
     UPDATE_DECLARED_COLUMNS=1 INTEGRATION_TESTS=tests/integration/test_declared_columns.py just test-integration
 
 Beyond the columns, each table's primary, unique and foreign keys and its plain indexes are
-compared too (gm-database-schema-ri3i), because `CREATE INDEX IF NOT EXISTS` and `CREATE TABLE IF
+compared too, because `CREATE INDEX IF NOT EXISTS` and `CREATE TABLE IF
 NOT EXISTS` skip an object that exists whatever its shape. The comparison is deliberately
 narrower than the catalog, so an installation an earlier release built keeps passing:
 
@@ -130,6 +130,9 @@ class DeclaredRelation(NamedTuple):
     requires_extension: str | None = None  # absent from the catalog is expected while this extension is
     keys: tuple[str, ...] | None = None  # primary, unique and foreign keys by kind and columns; None: not checked
     indexes: dict[str, str] | None = None  # index name -> definition without its name; None: not checked
+    # index name -> the extension its definition needs (derived by `index_extensions`); the index is expected
+    # only while that extension is installed, the same rule `requires_extension` gives a relation.
+    index_extensions: dict[str, str] | None = None
 
 
 class Drift(NamedTuple):
@@ -152,6 +155,25 @@ Indexes = dict[str, dict[str, str]]
 # columns. Not the `ON DELETE`/`ON UPDATE` action, deferrability, `NOT VALID` or `INCLUDE`.
 _KEY_SHAPE_RE = re.compile(r"^(?:PRIMARY KEY|UNIQUE(?: NULLS NOT DISTINCT)?) \([^)]*\)|^FOREIGN KEY \([^)]*\) REFERENCES [^(]+\([^)]*\)")
 _INDEX_HEAD_RE = re.compile(r'^CREATE (UNIQUE )?INDEX (?:"(?:[^"]|"")+"|\S+) ON (?:ONLY )?')
+
+
+# Operator classes that only an extension provides, and that extension. An index that uses one cannot be
+# built on a database without it, and the init skips it there on purpose.
+_EXTENSION_OPERATOR_CLASSES = (
+    (re.compile(r"\b(?:gin|gist)_trgm_ops\b"), "pg_trgm"),
+    (re.compile(r"\bUSING (?:hnsw|ivfflat)\b|\bvector_\w+_ops\b"), "vector"),
+)
+
+
+def index_extensions(indexes: dict[str, str]) -> dict[str, str]:
+    """The extension each index's definition needs, read from the definition; indexes that need none are left out."""
+    needed: dict[str, str] = {}
+    for name, shape in sorted(indexes.items()):
+        for pattern, extension in _EXTENSION_OPERATOR_CLASSES:
+            if pattern.search(shape):
+                needed[name] = extension
+                break
+    return needed
 
 
 def key_shape(definition: str) -> str:
@@ -184,11 +206,13 @@ def parse_declared_columns(document: dict[str, Any]) -> dict[str, DeclaredRelati
             raise ValueError(f"{name} declares no columns")
         keys = raw.get("keys")
         indexes = raw.get("indexes")
+        extensions = raw.get("index_extensions")
         relations[name] = DeclaredRelation(
             columns,
             raw.get("requires_extension"),
             None if keys is None else tuple(str(key) for key in keys),
             None if indexes is None else {str(index): str(shape) for index, shape in indexes.items()},
+            None if extensions is None else {str(index): str(extension) for index, extension in extensions.items()},
         )
     if not relations:
         raise ValueError("the snapshot declares no relations")
@@ -228,6 +252,7 @@ def render_declared_columns(relations: dict[str, DeclaredRelation]) -> str:
         for position, (column, shape) in enumerate(columns):
             comma = "," if position < len(columns) - 1 else ""
             lines.append(f"        {json.dumps(column)}: {json.dumps(_shape_to_json(shape))}{comma}")
+        extensions = relation.index_extensions or {}
         has_more = relation.keys is not None or relation.indexes is not None
         lines.append("      }" + ("," if has_more else ""))
         if relation.keys is not None:
@@ -238,6 +263,13 @@ def render_declared_columns(relations: dict[str, DeclaredRelation]) -> str:
             for position, (index_name, index_def) in enumerate(indexes):
                 comma = "," if position < len(indexes) - 1 else ""
                 lines.append(f"        {json.dumps(index_name)}: {json.dumps(index_def)}{comma}")
+            lines.append("      }" + ("," if extensions else ""))
+        if extensions:
+            lines.append('      "index_extensions": {')
+            needed = sorted(extensions.items())
+            for position, (index_name, extension) in enumerate(needed):
+                comma = "," if position < len(needed) - 1 else ""
+                lines.append(f"        {json.dumps(index_name)}: {json.dumps(extension)}{comma}")
             lines.append("      }")
         lines.append("    }" + ("," if index < len(relations) - 1 else ""))
     lines.extend(["  }", "}", ""])
@@ -299,7 +331,9 @@ def compare_columns(
 
     With `keys` and `indexes` (what the catalog has), a declared key or index that is missing, and an
     index whose definition differs, are mismatches too; what the catalog has beyond the declaration is
-    not reported.
+    not reported. A missing index whose definition needs an extension the database does not have (a
+    trigram index without `pg_trgm`) is expected, like such a relation; with the extension installed
+    it is a mismatch.
     """
     mismatches: list[Drift] = []
     undeclared: list[Drift] = []
@@ -328,9 +362,12 @@ def compare_columns(
             mismatches.extend(Drift(name, None, f"key {key} is missing") for key in relation.keys if key not in have_keys)
         if indexes is not None and relation.indexes is not None:
             have_indexes = indexes.get(name, {})
+            needs = relation.index_extensions or {}
             for index, shape in relation.indexes.items():
                 found = have_indexes.get(index)
                 if found is None:
+                    if index in needs and needs[index] not in installed_extensions:
+                        continue  # the init skips an index whose extension is not installed, on purpose
                     mismatches.append(Drift(name, None, f"index {index} is missing (or invalid)"))
                 elif found != shape:
                     mismatches.append(Drift(name, None, f"index {index} is {found}, declared {shape}"))

@@ -250,8 +250,9 @@ already unambiguous.
 PostgreSQL timings are psql `\timing`. Neo4j timings are the sum of
 cypher-shell's *ready to start consuming* and *results consumed after another*,
 which is the rule 9c8.1 used, so the two spikes' ratios mean the same thing.
-Every PostgreSQL plan and every Cypher `PROFILE` was **kept**; the load-bearing
-ones are quoted below.
+Every PostgreSQL plan and every Cypher `PROFILE` was captured; the load-bearing
+ones are quoted below, and the raw captures were later removed from the tree (the last commit that
+holds them is `cd6a9c2`; see [`results/README.md`](gm-database-schema-9c8.3/results/README.md)).
 
 `statement_timeout` was 900 s for p2 through p5 and **120 s for p1**, because 120
 s is the product's own budget and "did not finish inside it" is the measurement.
@@ -330,6 +331,8 @@ accesses from Cypher `PROFILE` on the Neo4j side:
 | `d5-artist-artist` | 1,389,893 | 170,359 | 150,138 |
 | `d6-artist-artist` | 1,390,450 | 963,879 | 150,158 |
 | `unreachable` | 1,390,450 | 57 | 66 |
+
+`d1-artist-release` read 72 database accesses on the Neo4j side.
 
 Every run, so the spread stays visible:
 
@@ -466,8 +469,8 @@ it had any reason to look at them.
 
 ### The Neo4j baseline
 
-`PROFILE` for the `d4` case, kept in full in
-[`gm-database-schema-9c8.3/`](gm-database-schema-9c8.3/) results:
+`PROFILE` for the `d4` case (the full capture was `results/neo4j-shortest-path-d4-artist-artist-cap10.txt`,
+last held by `cd6a9c2`):
 
 ```
 | Plan      | Statement   | Version | Planner | Runtime   | Time | DbHits | Rows |

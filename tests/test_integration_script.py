@@ -98,7 +98,7 @@ def test_the_default_run_is_the_gate_both_engines_and_every_integration_test(tmp
     assert not any(call[:3] == ["docker", "image", "inspect"] for call in calls)
 
     pytest_call = next(call for call in calls if call[:3] == ["uv", "run", "pytest"])
-    assert _option(pytest_call, "-m") == "integration"
+    assert _option(pytest_call, "-m") == "integration and not minimum_engine"
     environment = next(call for call in calls if call[0] == "env")
     assert environment[1] == "POSTGRES_HOST=127.0.0.1:4242"
 
