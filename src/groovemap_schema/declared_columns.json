@@ -8,6 +8,10 @@
         "purpose": {"type": "text", "not_null": true, "default": null},
         "granted_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "revoked_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_activity_consent_grants_user_purpose": "activity.consent_grants USING btree (user_id, purpose)"
       }
     },
     "activity.erasures": {
@@ -21,6 +25,10 @@
         "model_versions_before": {"type": "text[]", "not_null": false, "default": null},
         "notes": {"type": "jsonb", "not_null": false, "default": null},
         "idempotency_keys_deleted": {"type": "bigint", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_activity_erasures_subject_id": "activity.erasures USING btree (subject_id)"
       }
     },
     "activity.event_idempotency": {
@@ -30,6 +38,10 @@
         "event_id": {"type": "uuid", "not_null": true, "default": null},
         "occurred_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (subject_id, idempotency_key)"],
+      "indexes": {
+        "idx_activity_event_idempotency_occurred_at": "activity.event_idempotency USING btree (occurred_at)"
       }
     },
     "activity.events": {
@@ -47,6 +59,11 @@
         "feature_version": {"type": "text", "not_null": false, "default": null},
         "idempotency_key": {"type": "text", "not_null": true, "default": null},
         "payload": {"type": "jsonb", "not_null": true, "default": "'{}'::jsonb"}
+      },
+      "keys": ["PRIMARY KEY (occurred_at, event_id)", "UNIQUE (occurred_at, idempotency_key)"],
+      "indexes": {
+        "idx_activity_events_subject_occurred_at": "activity.events USING btree (subject_id, occurred_at DESC)",
+        "idx_activity_events_type_occurred_at": "activity.events USING btree (event_type, occurred_at DESC)"
       }
     },
     "activity.impressions": {
@@ -64,6 +81,11 @@
         "occurred_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "consent_purposes": {"type": "text[]", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (occurred_at, impression_id)"],
+      "indexes": {
+        "idx_activity_impressions_candidate_set_id": "activity.impressions USING btree (candidate_set_id)",
+        "idx_activity_impressions_subject_occurred_at": "activity.impressions USING btree (subject_id, occurred_at DESC)"
       }
     },
     "activity.user_subjects": {
@@ -71,18 +93,29 @@
         "user_id": {"type": "uuid", "not_null": true, "default": null},
         "subject_id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (user_id)", "UNIQUE (subject_id)"],
+      "indexes": {
       }
     },
     "graph.alias_of": {
       "columns": {
         "alias_artist_id": {"type": "text", "not_null": true, "default": null},
         "artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (alias_artist_id, artist_id)"],
+      "indexes": {
+        "alias_of_reverse": "graph.alias_of USING btree (artist_id, alias_artist_id)"
       }
     },
     "graph.artist_degree": {
       "columns": {
         "artist_id": {"type": "text", "not_null": true, "default": null},
         "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (artist_id)"],
+      "indexes": {
+        "artist_degree_degree": "graph.artist_degree USING btree (degree DESC)"
       }
     },
     "graph.artist_genre": {
@@ -90,6 +123,10 @@
         "artist_id": {"type": "text", "not_null": true, "default": null},
         "genre_name": {"type": "text", "not_null": true, "default": null},
         "release_count": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (artist_id, genre_name)"],
+      "indexes": {
+        "artist_genre_reverse": "graph.artist_genre USING btree (genre_name, artist_id)"
       }
     },
     "graph.artist_member_of": {
@@ -97,12 +134,20 @@
         "member_artist_id": {"type": "text", "not_null": true, "default": null},
         "group_artist_id": {"type": "text", "not_null": true, "default": null},
         "source": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (member_artist_id, group_artist_id, source)"],
+      "indexes": {
+        "artist_member_of_reverse": "graph.artist_member_of USING btree (group_artist_id, member_artist_id)"
       }
     },
     "graph.by_artist": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, artist_id)"],
+      "indexes": {
+        "by_artist_reverse": "graph.by_artist USING btree (artist_id, release_id)"
       }
     },
     "graph.company": {
@@ -110,6 +155,10 @@
         "company_id": {"type": "text", "not_null": true, "default": null},
         "name": {"type": "text", "not_null": false, "default": null},
         "discogs_label_id": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "company_key": "UNIQUE graph.company USING btree (graph.text_key(company_id))"
       }
     },
     "graph.credited_on": {
@@ -118,6 +167,11 @@
         "release_id": {"type": "text", "not_null": true, "default": null},
         "role": {"type": "text", "not_null": true, "default": null},
         "role_category": {"type": "text", "not_null": false, "default": "graph.credit_role_category(role)", "generated": "stored"}
+      },
+      "keys": [],
+      "indexes": {
+        "credited_on_key": "UNIQUE graph.credited_on USING btree (release_id, graph.credit_key(person_name, role))",
+        "credited_on_role_category": "graph.credited_on USING btree (role_category, release_id)"
       }
     },
     "graph.credited_to": {
@@ -127,17 +181,30 @@
         "role": {"type": "text", "not_null": true, "default": null},
         "role_category": {"type": "text", "not_null": true, "default": "'other'::text"},
         "source": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "credited_to_key": "UNIQUE graph.credited_to USING btree (release_id, graph.text_key(company_id), role, source)",
+        "credited_to_source": "graph.credited_to USING btree (source)"
       }
     },
     "graph.derived_from": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "master_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, master_id)"],
+      "indexes": {
+        "derived_from_reverse": "graph.derived_from USING btree (master_id, release_id)"
       }
     },
     "graph.genre": {
       "columns": {
         "name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (name)"],
+      "indexes": {
+        "genre_name_trgm": "graph.genre USING gin (name gin_trgm_ops)"
       }
     },
     "graph.genre_stats": {
@@ -148,18 +215,30 @@
         "label_count": {"type": "bigint", "not_null": true, "default": "0"},
         "style_count": {"type": "bigint", "not_null": true, "default": "0"},
         "first_year": {"type": "integer", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (name)"],
+      "indexes": {
+        "genre_stats_first_year": "graph.genre_stats USING btree (first_year)"
       }
     },
     "graph.in_genre": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "genre_name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, genre_name)"],
+      "indexes": {
+        "in_genre_reverse": "graph.in_genre USING btree (genre_name, release_id)"
       }
     },
     "graph.in_style": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "style_name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, style_name)"],
+      "indexes": {
+        "in_style_reverse": "graph.in_style USING btree (style_name, release_id)"
       }
     },
     "graph.issued_on": {
@@ -168,6 +247,11 @@
         "medium_id": {"type": "text", "not_null": true, "default": null},
         "source": {"type": "text", "not_null": true, "default": null},
         "qty": {"type": "bigint", "not_null": true, "default": "1"}
+      },
+      "keys": ["PRIMARY KEY (release_id, source, medium_id)"],
+      "indexes": {
+        "issued_on_reverse": "graph.issued_on USING btree (medium_id, release_id)",
+        "issued_on_source": "graph.issued_on USING btree (source)"
       }
     },
     "graph.label_genre": {
@@ -175,6 +259,10 @@
         "label_id": {"type": "text", "not_null": true, "default": null},
         "genre_name": {"type": "text", "not_null": true, "default": null},
         "release_count": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (label_id, genre_name)"],
+      "indexes": {
+        "label_genre_reverse": "graph.label_genre USING btree (genre_name, label_id)"
       }
     },
     "graph.label_stats": {
@@ -183,29 +271,48 @@
         "release_count": {"type": "bigint", "not_null": true, "default": "0"},
         "artist_count": {"type": "bigint", "not_null": true, "default": "0"},
         "genre_count": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (label_id)"],
+      "indexes": {
+        "label_stats_release_count": "graph.label_stats USING btree (release_count)"
       }
     },
     "graph.master_by_artist": {
       "columns": {
         "master_id": {"type": "text", "not_null": true, "default": null},
         "artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (master_id, artist_id)"],
+      "indexes": {
+        "master_by_artist_reverse": "graph.master_by_artist USING btree (artist_id, master_id)"
       }
     },
     "graph.master_in_genre": {
       "columns": {
         "master_id": {"type": "text", "not_null": true, "default": null},
         "genre_name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (master_id, genre_name)"],
+      "indexes": {
+        "master_in_genre_reverse": "graph.master_in_genre USING btree (genre_name, master_id)"
       }
     },
     "graph.master_in_style": {
       "columns": {
         "master_id": {"type": "text", "not_null": true, "default": null},
         "style_name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (master_id, style_name)"],
+      "indexes": {
+        "master_in_style_reverse": "graph.master_in_style USING btree (style_name, master_id)"
       }
     },
     "graph.media_family": {
       "columns": {
         "name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (name)"],
+      "indexes": {
       }
     },
     "graph.medium": {
@@ -213,40 +320,67 @@
         "medium_id": {"type": "text", "not_null": true, "default": null},
         "family": {"type": "text", "not_null": false, "default": null},
         "label": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (medium_id)"],
+      "indexes": {
       }
     },
     "graph.member_of": {
       "columns": {
         "member_artist_id": {"type": "text", "not_null": true, "default": null},
         "group_artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (member_artist_id, group_artist_id)"],
+      "indexes": {
+        "member_of_reverse": "graph.member_of USING btree (group_artist_id, member_artist_id)"
       }
     },
     "graph.on_label": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "label_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, label_id)"],
+      "indexes": {
+        "on_label_reverse": "graph.on_label USING btree (label_id, release_id)"
       }
     },
     "graph.person": {
       "columns": {
         "name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "person_key": "UNIQUE graph.person USING btree (graph.text_key(name))"
       }
     },
     "graph.release_degree_base": {
       "columns": {
         "release_id": {"type": "text", "not_null": true, "default": null},
         "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (release_id)"],
+      "indexes": {
       }
     },
     "graph.same_as": {
       "columns": {
         "person_name": {"type": "text", "not_null": true, "default": null},
         "artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "same_as_key": "UNIQUE graph.same_as USING btree (artist_id, graph.text_key(person_name))",
+        "same_as_person_name_hash": "graph.same_as USING hash (person_name)"
       }
     },
     "graph.style": {
       "columns": {
         "name": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (name)"],
+      "indexes": {
+        "style_name_trgm": "graph.style USING gin (name gin_trgm_ops)"
       }
     },
     "graph.style_stats": {
@@ -257,6 +391,10 @@
         "label_count": {"type": "bigint", "not_null": true, "default": "0"},
         "genre_count": {"type": "bigint", "not_null": true, "default": "0"},
         "first_year": {"type": "integer", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (name)"],
+      "indexes": {
+        "style_stats_first_year": "graph.style_stats USING btree (first_year)"
       }
     },
     "graph.track_by_artist": {
@@ -266,6 +404,9 @@
         "sub_track_ordinal": {"type": "bigint", "not_null": true, "default": null},
         "track_position": {"type": "text", "not_null": false, "default": null},
         "artist_id": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id, track_ordinal, sub_track_ordinal, artist_id)"],
+      "indexes": {
       }
     },
     "graph.track_credited_on": {
@@ -277,6 +418,11 @@
         "track_position": {"type": "text", "not_null": false, "default": null},
         "role": {"type": "text", "not_null": true, "default": null},
         "role_category": {"type": "text", "not_null": false, "default": "graph.credit_role_category(role)", "generated": "stored"}
+      },
+      "keys": [],
+      "indexes": {
+        "track_credited_on_key": "UNIQUE graph.track_credited_on USING btree (release_id, track_ordinal, sub_track_ordinal, graph.credit_key(person_name, role))",
+        "track_credited_on_role_category": "graph.track_credited_on USING btree (role_category, release_id, track_ordinal, sub_track_ordinal)"
       }
     },
     "graph.vertex_degree": {
@@ -284,6 +430,9 @@
         "kind": {"type": "\"char\"", "not_null": true, "default": null},
         "key": {"type": "text", "not_null": true, "default": null},
         "degree": {"type": "bigint", "not_null": true, "default": "0"}
+      },
+      "keys": ["PRIMARY KEY (kind, key)"],
+      "indexes": {
       }
     },
     "insights.activity_summary": {
@@ -295,6 +444,10 @@
         "subject_count": {"type": "bigint", "not_null": true, "default": null},
         "candidate_set_count": {"type": "bigint", "not_null": false, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (summary_date, dimension, dimension_key)"],
+      "indexes": {
+        "idx_activity_summary_date": "insights.activity_summary USING btree (summary_date DESC)"
       }
     },
     "insights.artist_centrality": {
@@ -304,6 +457,9 @@
         "artist_name": {"type": "text", "not_null": true, "default": null},
         "edge_count": {"type": "bigint", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (rank)"],
+      "indexes": {
       }
     },
     "insights.community_counts": {
@@ -312,6 +468,10 @@
         "have_count": {"type": "integer", "not_null": true, "default": "0"},
         "want_count": {"type": "integer", "not_null": true, "default": "0"},
         "fetched_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (release_id)"],
+      "indexes": {
+        "idx_community_counts_fetched": "insights.community_counts USING btree (fetched_at)"
       }
     },
     "insights.computation_log": {
@@ -324,6 +484,10 @@
         "rows_affected": {"type": "bigint", "not_null": false, "default": null},
         "error_message": {"type": "text", "not_null": false, "default": null},
         "duration_ms": {"type": "bigint", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_computation_log_type_started": "insights.computation_log USING btree (insight_type, started_at DESC)"
       }
     },
     "insights.data_completeness": {
@@ -336,6 +500,9 @@
         "with_genre": {"type": "bigint", "not_null": true, "default": "0"},
         "completeness_pct": {"type": "numeric(5,2)", "not_null": false, "default": "0"},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (entity_type)"],
+      "indexes": {
       }
     },
     "insights.genre_atlas_sectors": {
@@ -348,6 +515,9 @@
         "x": {"type": "double precision", "not_null": true, "default": null},
         "y": {"type": "double precision", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (month, genre)"],
+      "indexes": {
       }
     },
     "insights.genre_trends": {
@@ -356,6 +526,10 @@
         "decade": {"type": "integer", "not_null": true, "default": null},
         "release_count": {"type": "bigint", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (genre, decade)"],
+      "indexes": {
+        "idx_genre_trends_genre": "insights.genre_trends USING btree (genre)"
       }
     },
     "insights.genre_year_counts": {
@@ -364,6 +538,9 @@
         "year": {"type": "integer", "not_null": true, "default": null},
         "release_count": {"type": "bigint", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (genre, year)"],
+      "indexes": {
       }
     },
     "insights.label_longevity": {
@@ -379,6 +556,9 @@
         "still_active": {"type": "boolean", "not_null": true, "default": "false"},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "is_placeholder": {"type": "boolean", "not_null": true, "default": "false"}
+      },
+      "keys": ["PRIMARY KEY (rank)"],
+      "indexes": {
       }
     },
     "insights.monthly_anniversaries": {
@@ -391,6 +571,10 @@
         "computed_month": {"type": "integer", "not_null": true, "default": null},
         "computed_year": {"type": "integer", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (master_id, computed_year, computed_month)"],
+      "indexes": {
+        "idx_anniversaries_month_year": "insights.monthly_anniversaries USING btree (computed_year, computed_month)"
       }
     },
     "insights.release_rarity": {
@@ -414,6 +598,14 @@
         "medium_rarity": {"type": "real", "not_null": false, "default": null},
         "label_ids": {"type": "bigint[]", "not_null": false, "default": null},
         "artist_ids": {"type": "bigint[]", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id)"],
+      "indexes": {
+        "idx_release_rarity_artist_ids": "insights.release_rarity USING gin (artist_ids)",
+        "idx_release_rarity_label_ids": "insights.release_rarity USING gin (label_ids)",
+        "idx_release_rarity_score": "insights.release_rarity USING btree (rarity_score DESC)",
+        "idx_release_rarity_tier": "insights.release_rarity USING btree (tier)",
+        "idx_release_rarity_tier_score": "insights.release_rarity USING btree (tier, rarity_score DESC, release_id)"
       }
     },
     "insights.style_atlas_layout": {
@@ -425,6 +617,9 @@
         "x": {"type": "double precision", "not_null": true, "default": null},
         "y": {"type": "double precision", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (month, node_kind, style, genre)"],
+      "indexes": {
       }
     },
     "insights.style_cotags": {
@@ -434,6 +629,9 @@
         "release_count": {"type": "bigint", "not_null": true, "default": null},
         "rank": {"type": "integer", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (style, other)", "UNIQUE (style, rank)"],
+      "indexes": {
       }
     },
     "insights.style_landmark_masters": {
@@ -445,6 +643,9 @@
         "release_count": {"type": "bigint", "not_null": true, "default": null},
         "rank": {"type": "integer", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (style, master_id)", "UNIQUE (style, rank)"],
+      "indexes": {
       }
     },
     "insights.style_parents": {
@@ -454,6 +655,10 @@
         "share": {"type": "double precision", "not_null": true, "default": null},
         "is_dominant": {"type": "boolean", "not_null": true, "default": "false"},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (style, genre)"],
+      "indexes": {
+        "idx_style_parents_one_dominant": "UNIQUE insights.style_parents USING btree (style) WHERE is_dominant"
       }
     },
     "insights.style_year_counts": {
@@ -463,30 +668,45 @@
         "release_count": {"type": "bigint", "not_null": true, "default": null},
         "master_count": {"type": "bigint", "not_null": true, "default": null},
         "computed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (style, year)"],
+      "indexes": {
       }
     },
     "loader_seen.discogs_artists": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.discogs_labels": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.discogs_masters": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.discogs_releases": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.lists": {
@@ -494,42 +714,63 @@
         "loader": {"type": "text", "not_null": true, "default": null},
         "data_type": {"type": "text", "not_null": true, "default": null},
         "opened_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (loader, data_type)"],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_artists": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_external_links": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_labels": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_relationships": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_release_groups": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "loader_seen.musicbrainz_releases": {
       "columns": {
         "seen_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "seen_key": {"type": "uuid", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "musicbrainz.artists": {
@@ -554,6 +795,11 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (mbid)"],
+      "indexes": {
+        "idx_mb_artists_discogs_id": "musicbrainz.artists USING btree (discogs_artist_id) WHERE (discogs_artist_id IS NOT NULL)",
+        "idx_mb_artists_gm_item_id": "musicbrainz.artists USING btree (gm_item_id)"
       }
     },
     "musicbrainz.external_links": {
@@ -565,6 +811,11 @@
         "url": {"type": "text", "not_null": true, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)", "UNIQUE (mbid, entity_type, service_name, url)"],
+      "indexes": {
+        "idx_mb_links_service": "musicbrainz.external_links USING btree (service_name)",
+        "idx_mb_links_updated_at": "musicbrainz.external_links USING btree (updated_at)"
       }
     },
     "musicbrainz.labels": {
@@ -584,6 +835,11 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (mbid)"],
+      "indexes": {
+        "idx_mb_labels_discogs_id": "musicbrainz.labels USING btree (discogs_label_id) WHERE (discogs_label_id IS NOT NULL)",
+        "idx_mb_labels_gm_item_id": "musicbrainz.labels USING btree (gm_item_id)"
       }
     },
     "musicbrainz.relationships": {
@@ -600,6 +856,15 @@
         "attributes": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_mb_rels_endpoint_source": "musicbrainz.relationships USING btree (source_entity_type, target_entity_type, source_mbid)",
+        "idx_mb_rels_endpoint_target": "musicbrainz.relationships USING btree (source_entity_type, target_entity_type, target_mbid)",
+        "idx_mb_rels_target": "musicbrainz.relationships USING btree (target_mbid)",
+        "idx_mb_rels_type": "musicbrainz.relationships USING btree (relationship_type)",
+        "idx_mb_rels_updated_at": "musicbrainz.relationships USING btree (updated_at)",
+        "relationships_key": "UNIQUE musicbrainz.relationships USING btree (musicbrainz.relationship_key(source_mbid, target_mbid, source_entity_type, target_entity_type, relationship_type, begin_date, end_date, attributes))"
       }
     },
     "musicbrainz.release_groups": {
@@ -616,6 +881,11 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (mbid)"],
+      "indexes": {
+        "idx_mb_release_groups_discogs_id": "musicbrainz.release_groups USING btree (discogs_master_id) WHERE (discogs_master_id IS NOT NULL)",
+        "idx_mb_release_groups_gm_item_id": "musicbrainz.release_groups USING btree (gm_item_id)"
       }
     },
     "musicbrainz.releases": {
@@ -632,6 +902,13 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": false, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (mbid)"],
+      "indexes": {
+        "idx_mb_releases_discogs_id": "musicbrainz.releases USING btree (discogs_release_id) WHERE (discogs_release_id IS NOT NULL)",
+        "idx_mb_releases_gm_item_id": "musicbrainz.releases USING btree (gm_item_id)",
+        "idx_mb_releases_media_families": "musicbrainz.releases USING gin (((media -> 'families'::text)))",
+        "idx_mb_releases_release_group_mbid": "musicbrainz.releases USING btree (release_group_mbid)"
       }
     },
     "public.admin_audit_log": {
@@ -642,6 +919,11 @@
         "target": {"type": "character varying(255)", "not_null": false, "default": null},
         "details": {"type": "jsonb", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (admin_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_admin_audit_log_admin_id": "public.admin_audit_log USING btree (admin_id)",
+        "idx_admin_audit_log_created_at": "public.admin_audit_log USING btree (created_at DESC)"
       }
     },
     "public.app_config": {
@@ -649,6 +931,9 @@
         "key": {"type": "character varying(255)", "not_null": true, "default": null},
         "value": {"type": "text", "not_null": true, "default": null},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (key)"],
+      "indexes": {
       }
     },
     "public.app_tokens": {
@@ -661,6 +946,11 @@
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "last_used_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "revoked_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_app_tokens_token_lookup": "public.app_tokens USING btree (token_hash) WHERE (revoked_at IS NULL)",
+        "idx_app_tokens_user_active": "public.app_tokens USING btree (user_id) WHERE (revoked_at IS NULL)"
       }
     },
     "public.artifacts": {
@@ -669,6 +959,10 @@
         "item_id": {"type": "uuid", "not_null": true, "default": null},
         "created_by": {"type": "uuid", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (created_by) REFERENCES users(id)", "FOREIGN KEY (item_id) REFERENCES catalog_items(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_artifacts_item_id": "public.artifacts USING btree (item_id)"
       }
     },
     "public.artist_embedding_releases": {
@@ -681,6 +975,10 @@
         "artists": {"type": "bigint", "not_null": true, "default": "0"},
         "published_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "is_current": {"type": "boolean", "not_null": true, "default": "false"}
+      },
+      "keys": ["PRIMARY KEY (release_id)", "UNIQUE (model_version)"],
+      "indexes": {
+        "idx_artist_embedding_releases_is_current": "UNIQUE public.artist_embedding_releases USING btree (is_current) WHERE is_current"
       }
     },
     "public.artist_embeddings": {
@@ -700,6 +998,9 @@
         "artist_id": {"type": "text", "not_null": true, "default": null},
         "similar_artist_ids": {"type": "text[]", "not_null": true, "default": null},
         "scores": {"type": "real[]", "not_null": true, "default": null}
+      },
+      "keys": ["FOREIGN KEY (release_id) REFERENCES artist_embedding_releases(release_id)", "PRIMARY KEY (release_id, artist_id)"],
+      "indexes": {
       }
     },
     "public.artists": {
@@ -710,6 +1011,12 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (data_id)"],
+      "indexes": {
+        "idx_artists_fts": "public.artists USING gin (to_tsvector('english'::regconfig, COALESCE((data ->> 'name'::text), ''::text)))",
+        "idx_artists_gm_item_id": "public.artists USING btree (gm_item_id)",
+        "idx_artists_updated_at": "public.artists USING btree (updated_at)"
       }
     },
     "public.catalog_item_moves": {
@@ -722,6 +1029,12 @@
         "to_item_id": {"type": "uuid", "not_null": true, "default": null},
         "user_id": {"type": "uuid", "not_null": false, "default": null},
         "moved_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (from_item_id) REFERENCES catalog_items(id)", "FOREIGN KEY (supersession_id) REFERENCES catalog_item_supersessions(id)", "FOREIGN KEY (to_item_id) REFERENCES catalog_items(id)", "FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)", "UNIQUE (supersession_id, table_name, row_id)"],
+      "indexes": {
+        "idx_catalog_item_moves_from_item_id": "public.catalog_item_moves USING btree (from_item_id)",
+        "idx_catalog_item_moves_to_item_id": "public.catalog_item_moves USING btree (to_item_id)",
+        "idx_catalog_item_moves_user_id": "public.catalog_item_moves USING btree (user_id)"
       }
     },
     "public.catalog_item_supersessions": {
@@ -734,6 +1047,13 @@
         "valid_from": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "valid_to": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "via_id": {"type": "uuid", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (superseded_id) REFERENCES catalog_items(id)", "FOREIGN KEY (survivor_id) REFERENCES catalog_items(id)", "FOREIGN KEY (via_id) REFERENCES catalog_item_supersessions(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_catalog_item_supersessions_superseded_all": "public.catalog_item_supersessions USING btree (superseded_id)",
+        "idx_catalog_item_supersessions_superseded_id": "UNIQUE public.catalog_item_supersessions USING btree (superseded_id) WHERE (valid_to IS NULL)",
+        "idx_catalog_item_supersessions_survivor_id": "public.catalog_item_supersessions USING btree (survivor_id)",
+        "idx_catalog_item_supersessions_via_id": "public.catalog_item_supersessions USING btree (via_id) WHERE (via_id IS NOT NULL)"
       }
     },
     "public.catalog_items": {
@@ -741,6 +1061,9 @@
         "id": {"type": "uuid", "not_null": true, "default": "uuidv7()"},
         "kind": {"type": "text", "not_null": true, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)"],
+      "indexes": {
       }
     },
     "public.collection_snapshots": {
@@ -751,6 +1074,10 @@
         "content_hash": {"type": "bytea", "not_null": true, "default": null},
         "item_count": {"type": "integer", "not_null": true, "default": null},
         "copy_ids": {"type": "uuid[]", "not_null": true, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_collection_snapshots_user_taken_at": "public.collection_snapshots USING btree (user_id, taken_at DESC)"
       }
     },
     "public.database_schema_version": {
@@ -759,6 +1086,9 @@
         "package_version": {"type": "text", "not_null": true, "default": null},
         "newest_package_version": {"type": "text", "not_null": true, "default": null},
         "applied_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (singleton)"],
+      "indexes": {
       }
     },
     "public.extraction_history": {
@@ -773,6 +1103,12 @@
         "extractor_version": {"type": "character varying(50)", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "source": {"type": "character varying(20)", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (triggered_by) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_extraction_history_created_at": "public.extraction_history USING btree (created_at DESC)",
+        "idx_extraction_history_source_created_at": "public.extraction_history USING btree (source, created_at DESC)",
+        "idx_extraction_history_status": "public.extraction_history USING btree (status)"
       }
     },
     "public.identity_ledger_changes": {
@@ -782,6 +1118,9 @@
         "entity_kind": {"type": "text", "not_null": false, "default": null},
         "external_id": {"type": "text", "not_null": false, "default": null},
         "rebuild": {"type": "boolean", "not_null": true, "default": "false"}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "public.identity_ledger_density": {
@@ -791,6 +1130,10 @@
         "type": {"type": "text", "not_null": true, "default": null},
         "dated_from": {"type": "text", "not_null": true, "default": null},
         "events": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "idx_identity_ledger_density_key": "UNIQUE public.identity_ledger_density USING btree (kind, month, type, dated_from)"
       }
     },
     "public.identity_ledger_density_changes": {
@@ -800,6 +1143,9 @@
         "type": {"type": "text", "not_null": true, "default": null},
         "dated_from": {"type": "text", "not_null": true, "default": null},
         "delta": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
       }
     },
     "public.identity_ledger_edition_events": {
@@ -808,12 +1154,23 @@
         "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "type": {"type": "text", "not_null": true, "default": null},
         "events": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "idx_identity_ledger_edition_events_at": "public.identity_ledger_edition_events USING btree (at)",
+        "idx_identity_ledger_edition_events_key": "UNIQUE public.identity_ledger_edition_events USING btree (edition_id, at, type)",
+        "idx_identity_ledger_edition_events_type_at": "public.identity_ledger_edition_events USING btree (type, at)"
       }
     },
     "public.identity_ledger_edition_parents": {
       "columns": {
         "edition_id": {"type": "uuid", "not_null": true, "default": null},
         "work_id": {"type": "uuid", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "idx_identity_ledger_edition_parents_key": "UNIQUE public.identity_ledger_edition_parents USING btree (edition_id, work_id)",
+        "idx_identity_ledger_edition_parents_work": "public.identity_ledger_edition_parents USING btree (work_id)"
       }
     },
     "public.identity_ledger_item_events": {
@@ -823,6 +1180,9 @@
         "type": {"type": "text", "not_null": true, "default": null},
         "kind": {"type": "text", "not_null": true, "default": null},
         "events": {"type": "bigint", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (item_id, at, type)"],
+      "indexes": {
       }
     },
     "public.identity_ledger_item_mints": {
@@ -830,6 +1190,9 @@
         "item_id": {"type": "uuid", "not_null": true, "default": null},
         "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "kind": {"type": "text", "not_null": true, "default": null}
+      },
+      "keys": ["PRIMARY KEY (item_id)"],
+      "indexes": {
       }
     },
     "public.identity_ledger_refresh_state": {
@@ -838,6 +1201,9 @@
         "refreshed_at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "duration": {"type": "interval", "not_null": true, "default": null},
         "source_watermark": {"type": "jsonb", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (singleton)"],
+      "indexes": {
       }
     },
     "public.identity_ledger_work_events": {
@@ -847,6 +1213,11 @@
         "at": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "prev_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "next_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "idx_identity_ledger_work_events_key": "UNIQUE public.identity_ledger_work_events USING btree (event, work_id, at)",
+        "idx_identity_ledger_work_events_page": "public.identity_ledger_work_events USING btree (event, at DESC, work_id) INCLUDE (prev_at, next_at)"
       }
     },
     "public.identity_ledger_work_summary": {
@@ -857,6 +1228,12 @@
         "repaired_editions": {"type": "bigint", "not_null": true, "default": null},
         "first_event": {"type": "timestamp with time zone", "not_null": true, "default": null},
         "last_event": {"type": "timestamp with time zone", "not_null": true, "default": null}
+      },
+      "keys": [],
+      "indexes": {
+        "idx_identity_ledger_work_summary_key": "UNIQUE public.identity_ledger_work_summary USING btree (event, work_id)",
+        "idx_identity_ledger_work_summary_page": "public.identity_ledger_work_summary USING btree (event, last_event DESC, work_id)",
+        "idx_identity_ledger_work_summary_work": "public.identity_ledger_work_summary USING btree (work_id)"
       }
     },
     "public.identity_link_events": {
@@ -873,6 +1250,11 @@
         "source_ref": {"type": "text", "not_null": true, "default": null},
         "decision_ref": {"type": "uuid", "not_null": false, "default": null},
         "recorded_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)", "UNIQUE (dated_from, source_ref, provider, entity_kind, external_id, event, event_at)"],
+      "indexes": {
+        "idx_identity_link_events_entity_event_at": "public.identity_link_events USING btree (provider, entity_kind, external_id, event_at)",
+        "idx_identity_link_events_event_at": "public.identity_link_events USING btree (event_at)"
       }
     },
     "public.labels": {
@@ -883,6 +1265,12 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (data_id)"],
+      "indexes": {
+        "idx_labels_fts": "public.labels USING gin (to_tsvector('english'::regconfig, COALESCE((data ->> 'name'::text), ''::text)))",
+        "idx_labels_gm_item_id": "public.labels USING btree (gm_item_id)",
+        "idx_labels_updated_at": "public.labels USING btree (updated_at)"
       }
     },
     "public.loader_derived_refresh_cursor": {
@@ -892,6 +1280,9 @@
         "version": {"type": "text", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (loader)"],
+      "indexes": {
       }
     },
     "public.loader_derived_refresh_job": {
@@ -912,6 +1303,11 @@
         "started_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "superseded_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (loader, version, generation) REFERENCES loader_extraction_latch(loader, version, generation)", "PRIMARY KEY (loader, version)", "UNIQUE (loader, generation)"],
+      "indexes": {
+        "idx_loader_derived_refresh_job_due": "public.loader_derived_refresh_job USING btree (next_attempt_at, loader, generation) WHERE (state = ANY (ARRAY['pending'::text, 'retry'::text]))",
+        "idx_loader_derived_refresh_job_lease_expiry": "public.loader_derived_refresh_job USING btree (lease_expires_at, loader, generation) WHERE (state = 'leased'::text)"
       }
     },
     "public.loader_extraction_latch": {
@@ -924,6 +1320,11 @@
         "refreshed_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "generation": {"type": "bigint", "not_null": false, "default": null},
         "purge_vetoed": {"type": "text[]", "not_null": true, "default": "'{}'::text[]"}
+      },
+      "keys": ["PRIMARY KEY (loader, version)"],
+      "indexes": {
+        "idx_loader_extraction_latch_generation": "UNIQUE public.loader_extraction_latch USING btree (loader, generation) WHERE (generation IS NOT NULL)",
+        "idx_loader_extraction_latch_job_generation": "UNIQUE public.loader_extraction_latch USING btree (loader, version, generation)"
       }
     },
     "public.master_search": {
@@ -931,6 +1332,10 @@
         "master_id": {"type": "character varying", "not_null": true, "default": null},
         "title_tsv": {"type": "tsvector", "not_null": true, "default": null},
         "year": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (master_id)"],
+      "indexes": {
+        "idx_master_search_title_tsv": "public.master_search USING gin (title_tsv)"
       }
     },
     "public.masters": {
@@ -941,6 +1346,12 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (data_id)"],
+      "indexes": {
+        "idx_masters_fts": "public.masters USING gin (to_tsvector('english'::regconfig, COALESCE((data ->> 'title'::text), ''::text)))",
+        "idx_masters_gm_item_id": "public.masters USING btree (gm_item_id)",
+        "idx_masters_updated_at": "public.masters USING btree (updated_at)"
       }
     },
     "public.oauth_tokens": {
@@ -954,6 +1365,9 @@
         "provider_user_id": {"type": "character varying(255)", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)", "UNIQUE (user_id, provider)"],
+      "indexes": {
       }
     },
     "public.observations": {
@@ -968,6 +1382,12 @@
         "confidence": {"type": "real", "not_null": false, "default": null},
         "observed_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (artifact_id) REFERENCES artifacts(id)", "FOREIGN KEY (owned_copy_id) REFERENCES owned_copies(id)", "FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_observations_artifact_kind": "public.observations USING btree (artifact_id, kind)",
+        "idx_observations_owned_copy_id": "public.observations USING btree (owned_copy_id)",
+        "idx_observations_user_id": "public.observations USING btree (user_id)"
       }
     },
     "public.owned_copies": {
@@ -980,6 +1400,12 @@
         "acquired_at": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["FOREIGN KEY (artifact_id) REFERENCES artifacts(id)", "FOREIGN KEY (collection_row_id) REFERENCES user_collections(id)", "FOREIGN KEY (item_id) REFERENCES catalog_items(id)", "FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_owned_copies_collection_row_id": "UNIQUE public.owned_copies USING btree (collection_row_id) WHERE (collection_row_id IS NOT NULL)",
+        "idx_owned_copies_item_id": "public.owned_copies USING btree (item_id)",
+        "idx_owned_copies_user_id": "public.owned_copies USING btree (user_id)"
       }
     },
     "public.provider_aliases": {
@@ -994,6 +1420,11 @@
         "confidence": {"type": "real", "not_null": true, "default": "1.0"},
         "source": {"type": "text", "not_null": true, "default": "'catalog'::text"},
         "asserted_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_provider_aliases_native_id": "public.provider_aliases USING btree (native_id)",
+        "idx_provider_aliases_provider_entity_kind_external_id": "UNIQUE public.provider_aliases USING btree (provider, entity_kind, external_id) WHERE (valid_to IS NULL)"
       }
     },
     "public.release_search": {
@@ -1005,6 +1436,10 @@
         "country": {"type": "text", "not_null": false, "default": null},
         "media_families": {"type": "jsonb", "not_null": false, "default": null},
         "media_mediums": {"type": "jsonb", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (release_id)"],
+      "indexes": {
+        "idx_release_search_title_tsv": "public.release_search USING gin (title_tsv)"
       }
     },
     "public.releases": {
@@ -1016,6 +1451,13 @@
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "dump_version": {"type": "text", "not_null": false, "default": null},
         "media": {"type": "jsonb", "not_null": false, "default": null}
+      },
+      "keys": ["PRIMARY KEY (data_id)"],
+      "indexes": {
+        "idx_releases_country": "public.releases USING btree (((data ->> 'country'::text)))",
+        "idx_releases_fts": "public.releases USING gin (to_tsvector('english'::regconfig, COALESCE((data ->> 'title'::text), ''::text)))",
+        "idx_releases_gm_item_id": "public.releases USING btree (gm_item_id)",
+        "idx_releases_updated_at": "public.releases USING btree (updated_at)"
       }
     },
     "public.sync_history": {
@@ -1029,6 +1471,11 @@
         "error_message": {"type": "text", "not_null": false, "default": null},
         "started_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "completed_at": {"type": "timestamp with time zone", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)"],
+      "indexes": {
+        "idx_sync_history_running": "public.sync_history USING btree (user_id) WHERE ((status)::text = 'running'::text)",
+        "idx_sync_history_user_started": "public.sync_history USING btree (user_id, started_at DESC)"
       }
     },
     "public.user_collections": {
@@ -1053,6 +1500,14 @@
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null},
         "owned_copy_id": {"type": "uuid", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)", "UNIQUE NULLS NOT DISTINCT (user_id, release_id, instance_id)"],
+      "indexes": {
+        "idx_user_collections_gm_item_id": "public.user_collections USING btree (gm_item_id)",
+        "idx_user_collections_media_families": "public.user_collections USING gin (((media -> 'families'::text)))",
+        "idx_user_collections_owned_copy_id": "public.user_collections USING btree (owned_copy_id)",
+        "idx_user_collections_release_id": "public.user_collections USING btree (release_id)",
+        "idx_user_collections_user_id": "public.user_collections USING btree (user_id)"
       }
     },
     "public.user_wantlists": {
@@ -1072,6 +1527,12 @@
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "gm_item_id": {"type": "uuid", "not_null": false, "default": null}
+      },
+      "keys": ["FOREIGN KEY (user_id) REFERENCES users(id)", "PRIMARY KEY (id)", "UNIQUE (user_id, release_id)"],
+      "indexes": {
+        "idx_user_wantlists_gm_item_id": "public.user_wantlists USING btree (gm_item_id)",
+        "idx_user_wantlists_release_id": "public.user_wantlists USING btree (release_id)",
+        "idx_user_wantlists_user_id": "public.user_wantlists USING btree (user_id)"
       }
     },
     "public.users": {
@@ -1089,6 +1550,9 @@
         "totp_locked_until": {"type": "timestamp with time zone", "not_null": false, "default": null},
         "created_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"},
         "updated_at": {"type": "timestamp with time zone", "not_null": true, "default": "now()"}
+      },
+      "keys": ["PRIMARY KEY (id)", "UNIQUE (email)"],
+      "indexes": {
       }
     }
   }

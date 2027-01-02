@@ -38,7 +38,7 @@ from groovemap_schema.declared_columns import (
     DeclaredRelation,
     load_declared_columns,
     parse_declared_columns,
-    read_catalog_columns,
+    read_catalog_shape,
     read_installed_extensions,
     render_declared_columns,
 )
@@ -115,9 +115,17 @@ async def _built_catalog(name: str) -> tuple[dict[str, DeclaredRelation], set[st
     async with await psycopg.AsyncConnection.connect(**_params(name), autocommit=True) as conn, conn.cursor() as cursor:
         await cursor.execute("SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname !~ '^(pg_|information_schema$)'")
         schemas = sorted(str(row[0]) for row in await cursor.fetchall())
-        catalog = await read_catalog_columns(cursor, schemas)
+        catalog, keys, indexes = await read_catalog_shape(cursor, schemas)
         installed = await read_installed_extensions(cursor)
-    built = {relation: DeclaredRelation(columns, VECTOR_EXTENSION if relation in VECTOR_GATED else None) for relation, columns in catalog.items()}
+    built = {
+        relation: DeclaredRelation(
+            columns,
+            VECTOR_EXTENSION if relation in VECTOR_GATED else None,
+            tuple(sorted(keys.get(relation, []))),
+            dict(sorted(indexes.get(relation, {}).items())),
+        )
+        for relation, columns in catalog.items()
+    }
     return built, installed
 
 
@@ -145,6 +153,9 @@ async def test_a_fresh_apply_builds_exactly_the_declared_columns(dbname: str) ->
     assert sorted(built) == sorted(declared), "tables built and tables declared differ; regenerate declared_columns.json"
     for name, relation in declared.items():
         assert built[name].columns == relation.columns, f"{name}: built and declared columns differ; regenerate declared_columns.json"
+        if relation.keys is not None:  # a pgvector-gated table's keys and indexes wait for a regeneration on an engine that builds it
+            assert built[name].keys == relation.keys, f"{name}: built and declared keys differ; regenerate declared_columns.json"
+            assert built[name].indexes == relation.indexes, f"{name}: built and declared indexes differ; regenerate declared_columns.json"
 
 
 async def test_hand_altered_columns_fail_the_rerun_and_each_is_named(dbname: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -162,7 +173,8 @@ async def test_hand_altered_columns_fail_the_rerun_and_each_is_named(dbname: str
         "❌ Schema drift: public.users.email: type is text, declared character varying(255)",
         "❌ Schema drift: public.users.hashed_password: is nullable, declared NOT NULL",
     ]
-    assert failures == 3
+    # One failed drift step (its three lines name the differences) and the version record, not reached.
+    assert failures == 2
     # The constraint is a statement the init re-runs, so it is restored, not reported.
     constraint = await _rows(dbname, "SELECT 1 FROM pg_constraint WHERE conname = 'extraction_history_source_check'")
     assert constraint == [(1,)]
@@ -235,3 +247,71 @@ async def test_a_dropped_declared_column_is_restored_and_a_dropped_table_is_recr
 
     assert await create_postgres_schema(_Pool(dbname)) == 0
     assert await _rows(dbname, f"SELECT package_version FROM {SCHEMA_VERSION_TABLE}") == [(__version__,)]  # noqa: S608
+
+
+# The finding's second half (gm-database-schema-ri3i): keys and indexes, which `IF NOT EXISTS` also skips.
+_HAND_KEY_AND_INDEX_ALTERATIONS = (
+    "ALTER TABLE public.sync_history DROP CONSTRAINT sync_history_pkey",
+    "ALTER TABLE public.user_wantlists DROP CONSTRAINT user_wantlists_user_id_release_id_key",
+    "ALTER TABLE public.sync_history DROP CONSTRAINT sync_history_user_id_fkey",
+    "DROP INDEX public.idx_artists_updated_at",
+    "CREATE INDEX idx_artists_updated_at ON public.artists (hash)",
+)
+
+
+async def test_dropped_keys_and_a_wrong_index_fail_the_rerun_and_each_is_named(dbname: str, caplog: pytest.LogCaptureFixture) -> None:
+    assert await create_postgres_schema(_Pool(dbname)) == 0
+    names = await _rows(
+        dbname,
+        "SELECT conrelid::regclass::text, conname FROM pg_constraint WHERE conrelid::regclass::text IN ('user_wantlists', 'sync_history') "
+        "AND contype IN ('p', 'u', 'f') ORDER BY 1, 2",
+    )
+    assert ("sync_history", "sync_history_pkey") in names
+    assert ("user_wantlists", "user_wantlists_user_id_release_id_key") in names
+    assert ("sync_history", "sync_history_user_id_fkey") in names
+    (applied_before,) = await _rows(dbname, f"SELECT applied_at FROM {SCHEMA_VERSION_TABLE}")  # noqa: S608
+    await _execute(dbname, *_HAND_KEY_AND_INDEX_ALTERATIONS)
+
+    with caplog.at_level(logging.ERROR):
+        failures = await create_postgres_schema(_Pool(dbname))
+
+    drift = sorted(record.getMessage() for record in caplog.records if record.getMessage().startswith("❌ Schema drift: "))
+    assert drift == [
+        "❌ Schema drift: public.artists: index idx_artists_updated_at is public.artists USING btree (hash), declared public.artists USING btree (updated_at)",
+        "❌ Schema drift: public.sync_history: key FOREIGN KEY (user_id) REFERENCES users(id) is missing",
+        "❌ Schema drift: public.sync_history: key PRIMARY KEY (id) is missing",
+        "❌ Schema drift: public.user_wantlists: key UNIQUE (user_id, release_id) is missing",
+    ]
+    assert failures == 2
+    assert await _rows(dbname, f"SELECT applied_at FROM {SCHEMA_VERSION_TABLE}") == [applied_before]  # noqa: S608
+
+    # Restored by hand, the database matches again and the rerun succeeds.
+    await _execute(
+        dbname,
+        "DROP INDEX public.idx_artists_updated_at",
+        "CREATE INDEX idx_artists_updated_at ON public.artists (updated_at)",
+        "ALTER TABLE public.sync_history ADD PRIMARY KEY (id)",
+        "ALTER TABLE public.user_wantlists ADD UNIQUE (user_id, release_id)",
+        "ALTER TABLE public.sync_history ADD FOREIGN KEY (user_id) REFERENCES public.users (id)",
+    )
+    assert await create_postgres_schema(_Pool(dbname)) == 0
+
+
+async def test_states_an_existing_installation_can_legitimately_be_in_still_exit_zero(dbname: str) -> None:
+    """Nothing here is a finding: an older release's shape, or a site's own additions, must not start to fail.
+
+    A dropped index is rebuilt by the rerun before the check; a foreign key with another `ON DELETE` action,
+    a key under another name, an index nobody declared, and a retired index an older release left all stay.
+    """
+    assert await create_postgres_schema(_Pool(dbname)) == 0
+    await _execute(
+        dbname,
+        "DROP INDEX public.idx_artists_updated_at",
+        "ALTER TABLE public.sync_history DROP CONSTRAINT sync_history_user_id_fkey",
+        "ALTER TABLE public.sync_history ADD CONSTRAINT a_site_chose_this_name FOREIGN KEY (user_id) REFERENCES public.users (id) ON DELETE SET NULL",
+        "ALTER TABLE public.user_wantlists RENAME CONSTRAINT user_wantlists_user_id_release_id_key TO wantlist_is_unique",
+        "CREATE INDEX a_site_added_this_one ON public.artists (hash, updated_at)",
+        "CREATE INDEX idx_releases_year ON public.releases (((data->>'year')::int))",
+    )
+    assert await create_postgres_schema(_Pool(dbname)) == 0
+    assert await _rows(dbname, "SELECT 1 FROM pg_indexes WHERE indexname = 'idx_artists_updated_at'") == [(1,)]

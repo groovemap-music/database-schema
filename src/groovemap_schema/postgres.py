@@ -477,6 +477,8 @@ async def _record_applied_version(cursor: Any, version: str, newest: str) -> int
 async def _verify_and_record(cursor: Any, failure_count: int, counts: SchemaRunCounts | None = None) -> int:
     """After the statements: compare the declared columns with the catalog, then record the version.
 
+    Counts exactly two steps, the drift check and the version record, whatever happens (the record is
+    not attempted when anything failed before it), so a run's total is the same from run to run.
     Returns the failures this step adds. The version is recorded only when nothing failed, so the
     row always names a package whose schema the database fully carries. When a newer package has
     already applied this database (a rollback to an older image), drift is reported as warnings and
@@ -493,9 +495,10 @@ async def _verify_and_record(cursor: Any, failure_count: int, counts: SchemaRunC
         )
     added = await verify_declared_columns(cursor, rolled_back_from=rolled_back_from)
     if counts is not None:
-        # The drift check is one step: it either matches (a ✅ line) or fails once per difference.
+        # The drift check is one step, so the total does not move with the number of differences it
+        # names: it matches (a ✅ line) or fails (the ❌ lines name each difference).
         if added:
-            counts.failed += added
+            counts.failed += 1
         else:
             counts.succeeded += 1
     if failure_count + added == 0:
@@ -504,7 +507,13 @@ async def _verify_and_record(cursor: Any, failure_count: int, counts: SchemaRunC
         if counts is not None:
             counts.failed += recorded_failed
             counts.succeeded += 1 - recorded_failed
+    elif counts is not None:
+        counts.not_attempted += 1  # the version is recorded only after a clean run; the step is never reached
     return added
+
+
+# The drift check and the version record: two steps every run reports, beside the statements.
+_UNDER_LOCK_STEPS_AFTER_STATEMENTS = 2
 
 
 def _schema_statements() -> Iterator[tuple[str, str]]:
@@ -812,7 +821,7 @@ async def apply_postgres_schema(
             # on this database; see SCHEMA_INIT_APPLY_LOCK_KEY.
             if not await _acquire_apply_lock(cursor, wait_ms=apply_lock_wait_ms):
                 await _reset_lock_timeout(cursor)
-                counts.not_attempted += len(statements)
+                counts.not_attempted += len(statements) + _UNDER_LOCK_STEPS_AFTER_STATEMENTS
             else:
                 try:
                     await _apply_schema_under_lock(

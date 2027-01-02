@@ -88,6 +88,17 @@ made `users.hashed_password` nullable, retyped `users.email` to `text`, dropped
 `495 succeeded, 0 failed`. The check constraint came back, because its statement probes for it,
 but the other three stayed wrong. Nor did the database record which package had applied it.
 
+- **Keys and indexes (gm-database-schema-ri3i).** The same read also covers each declared table's
+  primary, unique and foreign keys and its indexes, because `CREATE INDEX IF NOT EXISTS` keeps an
+  index of the same name whatever it indexes. A key is its kind and columns
+  (`FOREIGN KEY (user_id) REFERENCES users(id)`), not its constraint name, `ON DELETE` action or
+  deferrability. An index is its name and `pg_get_indexdef` without the name. A missing key, a
+  missing (or invalid) index and a changed index are failures; an extra one never is. An
+  installation any release since v0.1.2 built passes after the run: the older differences (a
+  missing `graph.issued_on` key, `credited_on_role_category` on another column, indexes added
+  since) are repaired by the migrations in the run. The snapshot entries for the tables only a
+  pgvector server builds carry no keys or indexes yet, and are not checked for them; regenerating
+  the snapshot on such a server fills them in.
 - **The comparison.** After the last statement, still under the schema-init lock, the init reads
   `pg_attribute` once for the schemas the declaration names and compares every declared column's
   type (`format_type`), nullability and default (including identity and generated columns). Each

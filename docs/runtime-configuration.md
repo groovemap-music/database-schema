@@ -6,17 +6,29 @@ applied, and every declared PostgreSQL table column matches the catalog (see
 [declared columns](architecture/initializer.md#declared-columns-and-the-applied-version)). The deployment stack waits for that successful exit before starting dependent
 services.
 
+What exit 0 covers on PostgreSQL, beyond the statements having run: each declared table exists with its declared column
+types, nullability and defaults; each declared primary, unique and foreign key is present (compared by kind and columns,
+not by constraint name, `ON DELETE` action or deferrability); and each declared index is present under its name with its
+declared definition (method, columns, expressions, predicate, uniqueness). A dropped index is rebuilt by the run itself
+before the check. What it does **not** cover: check and exclusion constraints (the statements re-send those), triggers and
+functions (re-sent, and a disabled trigger is enabled again), grants, table storage options, a key or index the schema
+does not declare (never a failure: an addition by you or by a newer release stays), the tables only a server with pgvector
+builds (their keys and indexes wait for a snapshot regenerated on such a server), and everything in Neo4j, where the run
+checks only that each constraint and index statement succeeded. A database a newer release already applied reports
+these differences as warnings, so rolling an image back is not blocked.
+
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `POSTGRES_HOST` | required | PostgreSQL hostname, optionally with an embedded port. The command refuses to start without it (also for `--plan`) |
-| `POSTGRES_PORT` | `5432` | PostgreSQL port when it is not embedded in the host |
+| `POSTGRES_PORT` | `5432` | PostgreSQL port when it is not embedded in the host. A value that is not a number from 1 to 65535 is refused (exit 2), as is a non-numeric port embedded in `POSTGRES_HOST`; it is never replaced by `5432` |
 | `POSTGRES_DATABASE` | `groovemap` | Database to create and initialize |
 | `POSTGRES_USERNAME` | `groovemap` | PostgreSQL user |
 | `POSTGRES_PASSWORD` | required | PostgreSQL password. The built-in `groovemap` is refused unless `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` is enabled. `--plan` does not check it |
 | `POSTGRES_ALLOW_RETIRED_DROP` | `false` | `true` lets the initializer drop a retired table (any `DROP TABLE IF EXISTS` in the schema, today `queue_metrics`, `service_health_metrics` and `identity_ledger_work_summary_day`) that still holds rows; otherwise it refuses, logs the row count and exits nonzero. Back the table up first |
 | `POSTGRES_PREPROVISIONED` | `false` | `true` selects pre-provisioned mode: verify an operator-provisioned database instead of creating one (see [Pre-provisioned PostgreSQL](#pre-provisioned-postgresql)) |
 | `NEO4J_HOST` | required | Neo4j hostname or full connection URI. A run refuses to start without it |
-| `NEO4J_PORT` | `7687` | Bolt port when the host is not a full URI |
+| `NEO4J_PORT` | `7687` | Bolt port when the host is not a full URI. A value that is not a port number is refused (exit 2) |
+| `NEO4J_DATABASE` | `neo4j` | Neo4j database the schema is applied to. The server's default database is `neo4j`; set this only when the stack uses another one (Enterprise edition) |
 | `NEO4J_USERNAME` | `neo4j` | Neo4j user |
 | `NEO4J_PASSWORD` | required | Neo4j password. The built-in `groovemap` is refused unless `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` is enabled |
 | `GROOVEMAP_ALLOW_DEFAULT_PASSWORDS` | `false` | `1` (also `true`, `yes`, `on`) accepts the built-in `groovemap` passwords. For a throwaway local development database only |
@@ -37,12 +49,20 @@ services.
 
 Secrets also support the Docker secret-file convention. Set
 `POSTGRES_USERNAME_FILE`, `POSTGRES_PASSWORD_FILE`, or `NEO4J_PASSWORD_FILE` to a mounted
-file path instead of placing the corresponding value directly in the environment.
+file path instead of placing the corresponding value directly in the environment. A file that cannot be
+read is a `refusing to start:` line and exit 2; `--version` and `--help` never read a secret.
+
+The PostgreSQL connection must go to the server or to a session-mode pooler. The initializer holds a
+session-level advisory lock and sets session settings (`lock_timeout`, `search_path`), which a
+transaction-mode pooler (PgBouncer `pool_mode = transaction`) hands to a different server session mid-run. Point
+`POSTGRES_HOST` at the server itself, or at a pooler in session mode.
 
 The image writes its file log to `/logs/database-schema.log`; mount `/logs` when the log
-must persist beyond the one-shot container. Outside the container `/logs` is not required:
-if the log file cannot be opened, the runtime warns once and logs to the console only. Set
-`LOG_FILE` to write the file elsewhere, or to an empty value to disable the file log.
+must persist beyond the one-shot container. Outside the container `/logs` does not exist, and
+no log file is asked for, so a run starts with no warning: it logs to the console only. Set
+`LOG_FILE` to write the file elsewhere, or to an empty value to disable the file log. With
+`--plan`, the log lines go to stderr, so stdout holds only the plan and `database-schema --plan > plan.txt`
+saves just that.
 
 ## Pre-provisioned PostgreSQL
 

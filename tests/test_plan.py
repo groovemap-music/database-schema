@@ -296,3 +296,29 @@ async def test_a_drop_in_a_block_of_a_present_object_is_listed_with_the_statemen
 async def test_preprovisioned_mode_leaves_the_extension_statements_out() -> None:
     plan = await plan_postgres_schema(_cursor(), preprovisioned=True, statements=[("pg_trgm extension", "CREATE EXTENSION IF NOT EXISTS pg_trgm")])
     assert plan.total == 0
+
+
+# ── The plan does not report as drift what a listed statement repairs (gm-database-schema-ri3i) ──
+
+
+def test_a_missing_index_a_listed_statement_builds_is_not_drift_but_a_wrong_one_is() -> None:
+    from groovemap_schema.declared_columns import Drift
+    from groovemap_schema.plan import _repaired_by_text, _statements_text
+
+    text = _statements_text([PlannedStatement("idx", "CREATE INDEX IF NOT EXISTS idx_artists_updated_at ON artists (updated_at)")])
+    assert _repaired_by_text(Drift("public.artists", None, "index idx_artists_updated_at is missing (or invalid)"), text)
+    assert not _repaired_by_text(Drift("public.artists", None, "index idx_other is missing (or invalid)"), text)
+    assert not _repaired_by_text(Drift("public.artists", None, "index idx_artists_updated_at is artists USING btree (x), declared y"), text)
+
+
+def test_a_missing_key_is_repaired_only_by_a_statement_that_adds_a_key_to_that_table() -> None:
+    from groovemap_schema.declared_columns import Drift
+    from groovemap_schema.plan import _repaired_by_text, _statements_text
+
+    drift = Drift("graph.issued_on", None, "key PRIMARY KEY (release_id) is missing")
+    adds = _statements_text([PlannedStatement("pk", "ALTER TABLE graph.issued_on ADD PRIMARY KEY (release_id)")])
+    creates = _statements_text([PlannedStatement("t", "CREATE TABLE IF NOT EXISTS graph.issued_on (release_id BIGINT PRIMARY KEY)")])
+    elsewhere = _statements_text([PlannedStatement("pk", "ALTER TABLE graph.other ADD PRIMARY KEY (id)")])
+    assert _repaired_by_text(drift, adds)
+    assert not _repaired_by_text(drift, creates)
+    assert not _repaired_by_text(drift, elsewhere)

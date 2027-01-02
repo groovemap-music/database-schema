@@ -84,6 +84,8 @@ _DRIFT_CHECK_QUERIES = {
     declared_columns._CURRENT_SEARCH_PATH_QUERY,
     declared_columns._SET_SEARCH_PATH_QUERY,
     declared_columns.CATALOG_COLUMNS_QUERY,
+    declared_columns.CATALOG_KEYS_QUERY,
+    declared_columns.CATALOG_INDEXES_QUERY,
     declared_columns.INSTALLED_EXTENSIONS_QUERY,
 }
 

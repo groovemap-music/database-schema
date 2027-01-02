@@ -82,9 +82,10 @@ async def test_a_failed_statement_is_failed_and_the_rest_still_count(caplog: pyt
     counts = await apply_postgres_schema(_FakePool(_Cursor(fail=broken)))
 
     _assert_adds_up(counts)
-    assert (counts.failed, counts.not_attempted) == (2, 0)
-    assert counts.total == len(_step_lines(caplog))
-    assert await create_postgres_schema(_FakePool(_Cursor(fail=broken))) == 2
+    # The version record is the one step never reached after a failure.
+    assert (counts.failed, counts.not_attempted) == (2, 1)
+    assert counts.total - counts.not_attempted == len(_step_lines(caplog))
+    assert await create_postgres_schema(_FakePool(_Cursor(fail=broken))) == 3  # two failed, and the version record not reached
 
 
 @pytest.mark.asyncio
@@ -98,7 +99,7 @@ async def test_a_lock_stop_reports_the_rest_as_not_attempted_not_failed(caplog: 
     _assert_adds_up(counts)
     # Only the statement that hit the lock failed; the ones after it were never sent.
     assert counts.failed == 1
-    assert counts.not_attempted == len(_MAIN_STATEMENTS) - stopped_at - 1
+    assert counts.not_attempted == len(_MAIN_STATEMENTS) - stopped_at - 1 + 1  # the rest, and the version record
     assert counts.succeeded >= stopped_at
     assert f"{counts.failed} failed, {counts.not_attempted} not attempted" in caplog.text
     # Exit status still says the init is incomplete: failed plus not attempted.
@@ -114,6 +115,17 @@ async def test_never_getting_the_apply_lock_leaves_every_statement_not_attempted
 
     _assert_adds_up(counts)
     assert (counts.succeeded, counts.failed) == (0, 0)
-    assert counts.not_attempted == counts.total == len(_MAIN_STATEMENTS)
-    assert f"0 succeeded, 0 failed, {len(_MAIN_STATEMENTS)} not attempted (total: {len(_MAIN_STATEMENTS)})" in caplog.text
-    assert await create_postgres_schema(_FakePool(cursor), apply_lock_wait_ms=1000) == len(_MAIN_STATEMENTS)
+    everything = len(_MAIN_STATEMENTS) + 2  # every statement, the drift check and the version record
+    assert counts.not_attempted == counts.total == everything
+    assert f"0 succeeded, 0 failed, {everything} not attempted (total: {everything})" in caplog.text
+    assert await create_postgres_schema(_FakePool(cursor), apply_lock_wait_ms=1000) == everything
+
+
+@pytest.mark.asyncio
+async def test_the_total_is_the_same_clean_refused_or_drifting(caplog: pytest.LogCaptureFixture) -> None:
+    """The drift check and the version record are two fixed steps: the total does not move with the outcome."""
+    caplog.set_level(logging.INFO)
+    clean = await apply_postgres_schema(_FakePool(_Cursor()))
+    failed_statement = await apply_postgres_schema(_FakePool(_Cursor(fail={_MAIN_STATEMENTS[1][1]: RuntimeError("boom")})))
+    assert clean.total == failed_statement.total
+    assert (clean.failed, clean.not_attempted) == (0, 0)
