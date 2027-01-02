@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -41,7 +41,7 @@ from groovemap_schema.postgres import (
     _schema_statements,
     _verify_and_record,
 )
-from tests.declared_catalog import declared_catalog_rows
+from tests.declared_catalog import declared_catalog_rows, declared_index_rows, declared_key_rows
 
 
 USERS = DeclaredRelation(
@@ -183,11 +183,15 @@ class _Cursor:
         self,
         rows: list[tuple[Any, ...]] | None = None,
         *,
+        key_rows: list[tuple[Any, ...]] | None = None,
+        index_rows: list[tuple[Any, ...]] | None = None,
         newest: str | None = None,
         extensions: tuple[str, ...] = (),
         fail_on: str | None = None,
     ) -> None:
         self.rows = declared_catalog_rows() if rows is None else rows
+        self.key_rows = declared_key_rows() if key_rows is None else key_rows
+        self.index_rows = declared_index_rows() if index_rows is None else index_rows
         self.newest = newest
         self.extensions = extensions
         self.fail_on = fail_on
@@ -210,6 +214,10 @@ class _Cursor:
     async def fetchall(self) -> list[tuple[Any, ...]]:
         if self._last == CATALOG_COLUMNS_QUERY:
             return self.rows
+        if self._last == declared_columns.CATALOG_KEYS_QUERY:
+            return self.key_rows
+        if self._last == declared_columns.CATALOG_INDEXES_QUERY:
+            return self.index_rows
         if self._last == INSTALLED_EXTENSIONS_QUERY:
             return [(name,) for name in self.extensions]
         return []
@@ -360,3 +368,97 @@ class TestVerifyAndRecord:
 
     def test_the_package_version_is_the_distribution_version(self) -> None:
         assert postgres._package_version() == __version__
+
+
+class TestKeysAndIndexes:
+    """Exit 0 also means the declared keys and indexes are there (gm-database-schema-ri3i)."""
+
+    DECLARED: ClassVar[dict[str, DeclaredRelation]] = {
+        "public.users": DeclaredRelation(
+            USERS.columns,
+            None,
+            ("PRIMARY KEY (id)", "UNIQUE (email)", "FOREIGN KEY (org_id) REFERENCES orgs(id)"),
+            {"idx_users_created": "users USING btree (created_at)", "idx_users_email_lower": "UNIQUE users USING btree (lower(email))"},
+        )
+    }
+    KEYS: ClassVar[dict[str, list[str]]] = {"public.users": ["PRIMARY KEY (id)", "UNIQUE (email)", "FOREIGN KEY (org_id) REFERENCES orgs(id)"]}
+    INDEXES: ClassVar[dict[str, dict[str, str]]] = {
+        "public.users": {"idx_users_created": "users USING btree (created_at)", "idx_users_email_lower": "UNIQUE users USING btree (lower(email))"}
+    }
+
+    def _compare(self, keys: dict[str, list[str]], indexes: dict[str, dict[str, str]]) -> list[str]:
+        mismatches, _ = compare_columns(self.DECLARED, _catalog(), set(), keys, indexes)
+        return [str(drift) for drift in mismatches]
+
+    def test_matching_keys_and_indexes_pass(self) -> None:
+        assert self._compare(self.KEYS, self.INDEXES) == []
+
+    def test_each_dropped_key_is_named(self) -> None:
+        keys = {"public.users": ["UNIQUE (email)"]}
+        assert self._compare(keys, self.INDEXES) == [
+            "public.users: key PRIMARY KEY (id) is missing",
+            "public.users: key FOREIGN KEY (org_id) REFERENCES orgs(id) is missing",
+        ]
+
+    def test_a_missing_index_and_an_index_rebuilt_on_the_wrong_column_are_named(self) -> None:
+        indexes = {"public.users": {"idx_users_created": "users USING btree (updated_at)"}}
+        assert self._compare(self.KEYS, indexes) == [
+            "public.users: index idx_users_created is users USING btree (updated_at), declared users USING btree (created_at)",
+            "public.users: index idx_users_email_lower is missing (or invalid)",
+        ]
+
+    def test_extra_keys_and_indexes_never_fail(self) -> None:
+        keys = {"public.users": [*self.KEYS["public.users"], "UNIQUE (nickname)"]}
+        indexes = {"public.users": {**self.INDEXES["public.users"], "idx_added_by_a_newer_release": "users USING gin (tags)"}}
+        assert self._compare(keys, indexes) == []
+
+    def test_a_relation_that_declares_no_keys_or_indexes_is_not_checked_for_them(self) -> None:
+        mismatches, _ = compare_columns({"public.users": USERS}, _catalog(), set(), {}, {})
+        assert mismatches == []
+
+    def test_without_the_reads_only_columns_are_compared(self) -> None:
+        mismatches, _ = compare_columns(self.DECLARED, _catalog(), set())
+        assert mismatches == []
+
+    @pytest.mark.parametrize(
+        ("definition", "shape"),
+        [
+            ("PRIMARY KEY (id)", "PRIMARY KEY (id)"),
+            ("UNIQUE (user_id, release_id) DEFERRABLE INITIALLY DEFERRED", "UNIQUE (user_id, release_id)"),
+            ("UNIQUE NULLS NOT DISTINCT (a, b)", "UNIQUE NULLS NOT DISTINCT (a, b)"),
+            ("FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE", "FOREIGN KEY (user_id) REFERENCES users(id)"),
+            ("FOREIGN KEY (a, b) REFERENCES graph.t(x, y) ON UPDATE SET NULL NOT VALID", "FOREIGN KEY (a, b) REFERENCES graph.t(x, y)"),
+        ],
+    )
+    def test_a_key_is_its_kind_and_columns_not_its_action(self, definition: str, shape: str) -> None:
+        assert declared_columns.key_shape(definition) == shape
+
+    @pytest.mark.parametrize(
+        ("definition", "shape"),
+        [
+            ("CREATE INDEX idx_a ON artists USING btree (updated_at)", "artists USING btree (updated_at)"),
+            (
+                "CREATE UNIQUE INDEX idx_b ON graph.t USING btree (a, b) WHERE (a IS NOT NULL)",
+                "UNIQUE graph.t USING btree (a, b) WHERE (a IS NOT NULL)",
+            ),
+            ('CREATE INDEX "Odd Name" ON t USING gin (x)', "t USING gin (x)"),
+        ],
+    )
+    def test_an_index_is_its_definition_without_its_name(self, definition: str, shape: str) -> None:
+        assert declared_columns.index_shape(definition) == shape
+
+    def test_the_snapshot_records_keys_and_indexes_for_the_tables_a_plain_engine_builds(self) -> None:
+        declared = load_declared_columns()
+        assert declared["public.users"].keys is not None
+        assert "PRIMARY KEY (id)" in declared["public.users"].keys
+        assert declared["public.artists"].indexes is not None
+        assert "idx_artists_updated_at" in declared["public.artists"].indexes
+
+    @pytest.mark.asyncio
+    async def test_a_dropped_key_fails_the_init_and_names_it(self, caplog: pytest.LogCaptureFixture) -> None:
+        keys = [row for row in declared_key_rows() if row[:3] != ("public", "artists", "PRIMARY KEY (data_id)")]
+        assert len(keys) == len(declared_key_rows()) - 1
+        with caplog.at_level(logging.INFO):
+            failures = await verify_declared_columns(_Cursor(key_rows=keys))
+        assert failures == 1
+        assert "public.artists: key PRIMARY KEY (data_id) is missing" in caplog.text

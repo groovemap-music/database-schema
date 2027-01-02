@@ -291,7 +291,7 @@ async def _execute_schema_statements(
     return success_count, failure_count
 
 
-async def create_neo4j_schema(driver: Any) -> int:
+async def create_neo4j_schema(driver: Any, *, database: str = "neo4j") -> int:
     """Create all Neo4j constraints and indexes.
 
     Safe to call on every startup. Every statement uses IF NOT EXISTS so
@@ -301,13 +301,14 @@ async def create_neo4j_schema(driver: Any) -> int:
 
     Args:
         driver: An AsyncResilientNeo4jDriver instance (from common.neo4j_resilient).
+        database: The Neo4j database to apply the schema to (`NEO4J_DATABASE`; the server default is `neo4j`).
 
     Returns:
         Number of failed schema statements (0 means all succeeded).
     """
     logger.info("🔧 Creating Neo4j schema (constraints and indexes)...")
 
-    async with driver.session(database="neo4j") as session:
+    async with driver.session(database=database) as session:
         success_count, failure_count = await _execute_schema_statements(session, SCHEMA_STATEMENTS)
 
     total = len(SCHEMA_STATEMENTS)

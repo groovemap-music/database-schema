@@ -30,10 +30,11 @@ from typing import TYPE_CHECKING, Any
 import psycopg
 
 from groovemap_schema.declared_columns import (
+    Drift,
     compare_columns,
     is_newer,
     load_declared_columns,
-    read_catalog_columns,
+    read_catalog_shape,
     read_installed_extensions,
 )
 from groovemap_schema.postgres import (
@@ -378,19 +379,42 @@ async def planned_drift(cursor: Any, plan: SchemaPlan | None = None) -> list[str
     declared = load_declared_columns()
     await cursor.execute("SAVEPOINT plan_probe")
     try:
-        catalog = await read_catalog_columns(cursor, sorted({name.split(".", 1)[0] for name in declared}))
+        catalog, keys, indexes = await read_catalog_shape(cursor, sorted({name.split(".", 1)[0] for name in declared}))
         installed = await read_installed_extensions(cursor)
     except psycopg.Error:
         await _rollback_to_savepoint(cursor)
         return []
     await cursor.execute("RELEASE SAVEPOINT plan_probe")
-    mismatches, _undeclared = compare_columns(declared, catalog, installed)
+    mismatches, _undeclared = compare_columns(declared, catalog, installed, keys, indexes)
     repaired = _columns_altered_by(plan.statements) if plan is not None else set()
+    text = _statements_text(plan.statements) if plan is not None else ""
     return [
         str(drift)
         for drift in mismatches
-        if drift.problem not in {"table is missing", "column is missing"} and (drift.relation, drift.column) not in repaired
+        if drift.problem not in {"table is missing", "column is missing"}
+        and (drift.relation, drift.column) not in repaired
+        and not _repaired_by_text(drift, text)
     ]
+
+
+_ADD_KEY_RE = re.compile(r"\bADD\s+(?:CONSTRAINT|PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY)\b", re.IGNORECASE)
+
+
+def _statements_text(statements: Iterable[PlannedStatement]) -> str:
+    return "\n".join(_SQL_COMMENT_RE.sub(" ", item.statement) for item in statements)
+
+
+def _repaired_by_text(drift: Drift, text: str) -> bool:
+    """Whether a listed statement builds the missing index, or adds a key to the table, so the run repairs it."""
+    if drift.column is not None:
+        return False
+    if drift.problem.startswith("index ") and " is missing" in drift.problem:
+        name = drift.problem.split()[1]
+        return re.search(rf"\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?{re.escape(name)}\b", text, re.IGNORECASE) is not None
+    if drift.problem.startswith("key ") and drift.problem.endswith(" is missing"):
+        table = re.escape(drift.relation.split(".", 1)[1])
+        return any(_ADD_KEY_RE.search(chunk) and re.search(rf"\b{table}\b", chunk) for chunk in text.split(";"))
+    return False
 
 
 _ALTER_COLUMN_RE = re.compile(

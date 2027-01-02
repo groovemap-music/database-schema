@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -479,3 +484,149 @@ async def test_plan_main_exits_nonzero_only_when_it_drops(destructive: str | Non
     plan = SchemaPlan(statements=[PlannedStatement("x", "SELECT 1", destructive=destructive)])
     with patch.object(initializer, "_plan_postgres", AsyncMock(return_value=plan)):
         assert await initializer.plan_main() == expected
+
+
+# ── F7: a port that is not a number is refused, not replaced by 5432 (gm-database-schema-ri3i) ──
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"POSTGRES_HOST": "127.0.0.1:notaport"},
+        {"POSTGRES_HOST": "db.example:54x2"},
+        {"POSTGRES_HOST": "[::1]:abc"},
+        {"POSTGRES_HOST": "db.example:"},
+        {"POSTGRES_HOST": "db.example:70000"},
+        {"POSTGRES_PORT": "abc"},
+        {"NEO4J_PORT": "abc"},
+    ],
+)
+def test_cli_refuses_a_port_that_is_not_a_number(overrides: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run_cli([], _target_env(**overrides)) == 2
+    err = capsys.readouterr().err
+    assert "refusing to start" in err
+    assert "not a port number" in err
+    assert "Traceback" not in err
+
+
+def test_the_plan_refuses_a_bad_postgres_port_but_ignores_neo4j() -> None:
+    assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example:abc"}) == 2
+    assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example", "NEO4J_PORT": "abc"}) == 0
+
+
+@pytest.mark.parametrize("host", ["db.example", "db.example:6432", "[::1]", "[::1]:6432", "::1", "fe80::1"])
+def test_cli_accepts_every_documented_host_form(host: str) -> None:
+    assert _run_cli([], _target_env(POSTGRES_HOST=host, POSTGRES_PORT="5433")) == 0
+
+
+def test_a_secret_file_that_cannot_be_read_is_a_refusal_not_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(initializer, "_SECRET_ERRORS", [("POSTGRES_PASSWORD", "Cannot read secret file for POSTGRES_PASSWORD: '/nonexistent/pw'")]):
+        assert _run_cli([], _target_env()) == 2
+        assert "/nonexistent/pw" in capsys.readouterr().err
+        # A plan reads PostgreSQL only: a Neo4j secret it never uses does not stop it.
+        assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example"}) == 2
+    with patch.object(initializer, "_SECRET_ERRORS", [("NEO4J_PASSWORD", "Cannot read secret file for NEO4J_PASSWORD: '/nonexistent/pw'")]):
+        assert _run_cli(["--plan"], {"POSTGRES_HOST": "db.example"}) == 0
+
+
+def test_importing_the_module_with_an_unreadable_secret_file_still_serves_version(tmp_path: Any) -> None:
+    """`--version` needs no secret, so an unreadable `*_FILE` must not break the import (it used to raise ValueError)."""
+    env = {**os.environ, "POSTGRES_PASSWORD_FILE": str(tmp_path / "missing"), "OTEL_SDK_DISABLED": "true"}
+    version = subprocess.run(
+        [sys.executable, "-m", "groovemap_schema.initializer", "--version"], env=env, capture_output=True, text=True, check=False
+    )
+    assert (version.returncode, version.stdout.strip()) == (0, f"database-schema {__version__}")
+    run = subprocess.run(
+        [sys.executable, "-m", "groovemap_schema.initializer", "--plan"],
+        env={**env, "POSTGRES_HOST": "db.example"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 2
+    assert "refusing to start" in run.stderr
+    assert "Traceback" not in run.stderr
+
+
+# ── F8: a plan's logs stay out of its output; no warning for a log file that cannot exist ──
+
+
+def test_outside_the_container_no_log_file_is_asked_for(tmp_path: Any) -> None:
+    with patch.object(initializer, "CONTAINER_LOG_DIR", tmp_path / "absent"), patch.object(initializer, "setup_logging") as setup:
+        initializer._configure_logging(plan=False)
+    setup.assert_called_once_with(initializer.SERVICE_NAME, log_file=None)
+
+
+def test_inside_the_container_the_log_file_is_in_logs(tmp_path: Any) -> None:
+    with patch.object(initializer, "CONTAINER_LOG_DIR", tmp_path), patch.object(initializer, "setup_logging") as setup:
+        initializer._configure_logging(plan=False)
+    setup.assert_called_once_with(initializer.SERVICE_NAME, log_file=tmp_path / "database-schema.log")
+
+
+def test_a_plans_log_lines_go_to_stderr_and_never_into_its_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    import structlog
+    from common import setup_logging
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    try:
+        with (
+            patch.object(initializer, "CONTAINER_LOG_DIR", Path("/nonexistent-logs")),
+            patch.object(initializer, "setup_logging", wraps=setup_logging),
+        ):
+            initializer._configure_logging(plan=True)
+            structlog.get_logger().info("a line logged while planning")
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "a line logged while planning" in captured.err
+    assert "Cannot write log file" not in captured.err
+
+
+# ── F13: the Neo4j database is a setting ──
+
+
+@pytest.mark.asyncio
+async def test_the_neo4j_database_is_the_configured_one() -> None:
+    sessions: list[str] = []
+
+    class _Session:
+        async def __aenter__(self) -> _Session:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def run(self, _query: str) -> Any:
+            return MagicMock(single=AsyncMock())
+
+    class _Driver:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def session(self, *, database: str) -> _Session:
+            sessions.append(database)
+            return _Session()
+
+        async def close(self) -> None:
+            return None
+
+    create = AsyncMock(return_value=0)
+    with (
+        patch.object(initializer, "AsyncResilientNeo4jDriver", _Driver),
+        patch.object(initializer, "create_neo4j_schema", create),
+        patch.object(initializer, "NEO4J_DATABASE", "groovemap"),
+    ):
+        assert await initializer._apply_neo4j_schema() is True
+    assert sessions == ["groovemap"]
+    assert create.await_args.kwargs == {"database": "groovemap"}
+
+
+@pytest.mark.parametrize(("value", "expected"), [("", "neo4j"), ("  ", "neo4j"), (" graph ", "graph")])
+def test_the_neo4j_database_defaults_to_neo4j(value: str, expected: str) -> None:
+    code = "import groovemap_schema.initializer as i; print(i.NEO4J_DATABASE)"
+    env = {**os.environ, "NEO4J_DATABASE": value, "OTEL_SDK_DISABLED": "true"}
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)  # noqa: S603
+    assert out.stdout.strip() == expected

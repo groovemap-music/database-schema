@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -45,13 +46,29 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+# A secret file that cannot be read must not stop the import: `--version` and `--help` never use a
+# secret. The failure is kept here and reported by `cli()` as a refusal once the arguments are parsed.
+_SECRET_ERRORS: list[tuple[str, str]] = []
+
+
+def _read_secret(name: str, default: str) -> str:
+    """Read `name` (or `name_FILE`) as `get_secret` does; an unreadable file is recorded, not raised."""
+    try:
+        return get_secret(name, default)
+    except ValueError as error:
+        _SECRET_ERRORS.append((name, str(error)))
+        return default
+
+
 NEO4J_URI = _build_neo4j_uri()
 NEO4J_USERNAME = os.environ.get("NEO4J_USERNAME", "neo4j")
-NEO4J_PASSWORD = get_secret("NEO4J_PASSWORD", "groovemap")
+NEO4J_PASSWORD = _read_secret("NEO4J_PASSWORD", "groovemap")
+# The Neo4j database every statement runs in; the server's default database is `neo4j`.
+NEO4J_DATABASE = os.environ.get("NEO4J_DATABASE", "").strip() or "neo4j"
 
 POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
-POSTGRES_USERNAME = get_secret("POSTGRES_USERNAME", "groovemap")
-POSTGRES_PASSWORD = get_secret("POSTGRES_PASSWORD", "groovemap")
+POSTGRES_USERNAME = _read_secret("POSTGRES_USERNAME", "groovemap")
+POSTGRES_PASSWORD = _read_secret("POSTGRES_PASSWORD", "groovemap")
 POSTGRES_DATABASE = os.environ.get("POSTGRES_DATABASE", "groovemap")
 
 # Pre-provisioned mode: an operator created the database, the runtime role and the extensions on
@@ -186,7 +203,8 @@ async def _initialize_store(store: str, initialize: Callable[[], Awaitable[bool]
 
 def _postgres_connection_params() -> dict[str, Any]:
     """Build bounded PostgreSQL connection parameters from the environment."""
-    default_port = int(os.environ.get("POSTGRES_PORT", "5432") or "5432")
+    # `target_problems` has refused a port that is not a number, so this never guesses one.
+    default_port = int(os.environ.get("POSTGRES_PORT", "5432").strip() or "5432")
     host, port = parse_postgres_host_port(POSTGRES_HOST, default_port)
     return {
         "host": host,
@@ -363,10 +381,10 @@ async def _apply_neo4j_schema() -> bool:
             auth=(NEO4J_USERNAME, NEO4J_PASSWORD),
             **neo4j_security_kwargs(),
         )
-        async with driver.session(database="neo4j") as session:
+        async with driver.session(database=NEO4J_DATABASE) as session:
             result = await session.run("RETURN 1 AS health")
             await result.single()
-        return _schema_succeeded("Neo4j", await create_neo4j_schema(driver))
+        return _schema_succeeded("Neo4j", await create_neo4j_schema(driver, database=NEO4J_DATABASE))
     except Exception as error:
         logger.error("Neo4j schema initialization failed", error=str(error))
         _mark_store_error(error)
@@ -402,13 +420,31 @@ async def _plan_postgres(params: dict[str, Any]) -> SchemaPlan:
             await connection.rollback()
 
 
+CONTAINER_LOG_DIR = Path("/logs")
+
+
+def _configure_logging(*, plan: bool) -> None:
+    """Set up logging: a log file only where the container's `/logs` exists, and stderr for a plan.
+
+    Outside the container `/logs` is absent, and asking for a file there only produced a warning on every
+    run. `LOG_FILE` still overrides the path (an empty value disables the file). A plan's own output is its
+    result, so its log lines go to stderr and never mix into a plan someone saves with `> plan.txt`.
+    """
+    log_file = CONTAINER_LOG_DIR / f"{SERVICE_NAME}.log" if CONTAINER_LOG_DIR.is_dir() else None
+    if plan:
+        with contextlib.redirect_stdout(sys.stderr):  # the console handler binds the stream it finds at setup
+            setup_logging(SERVICE_NAME, log_file=log_file)
+    else:
+        setup_logging(SERVICE_NAME, log_file=log_file)
+
+
 async def plan_main() -> int:
     """Print what the next run would send to PostgreSQL and return 0, or PLAN_EXIT_DROPS when it drops.
 
     Starts no telemetry and no Neo4j driver, and never creates the database: a database that does not
     exist yet is reported as a failure, and the first real run creates it.
     """
-    setup_logging(SERVICE_NAME, log_file=Path("/logs/database-schema.log"))
+    _configure_logging(plan=True)
     params = _postgres_connection_params()
     try:
         plan = await _plan_postgres(params)
@@ -424,7 +460,7 @@ async def plan_main() -> int:
 
 async def main() -> int:
     """Run the one-shot initializer and return its process status."""
-    setup_logging(SERVICE_NAME, log_file=Path("/logs/database-schema.log"))
+    _configure_logging(plan=False)
     setup_telemetry(TELEMETRY_SERVICE_NAME)
     # This one-shot job does its work on an asyncio loop, so event-loop lag is a signal it can
     # actually produce. Started from the running loop, as the monitor requires, and cancelled
@@ -473,8 +509,44 @@ def _env_enabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _port_problem(name: str, value: str) -> str | None:
+    """Return why `value` is not a TCP port, or None when it is one (or is empty, meaning the default)."""
+    text = value.strip()
+    if not text:
+        return None
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 65535):
+        return f"{name} is {text!r}, not a port number (1-65535): fix it rather than have it replaced by a default port"
+    return None
+
+
+def _embedded_port(host: str) -> str | None:
+    """Return the text after the port colon of a `host:port` or `[ipv6]:port` value, or None when there is none."""
+    text = host.strip()
+    if text.startswith("["):
+        end = text.find("]")
+        rest = text[end + 1 :] if end != -1 else ""
+        return rest[1:] if rest.startswith(":") else None
+    if text.count(":") == 1:  # more than one colon is a bare IPv6 literal, which carries no port
+        return text.split(":", 1)[1]
+    return None
+
+
+def _port_problems(*, plan: bool) -> list[str]:
+    """Return each configured port that is not a number, for PostgreSQL and (unless planning) Neo4j."""
+    checks = [("POSTGRES_PORT", os.environ.get("POSTGRES_PORT", ""))]
+    embedded = _embedded_port(os.environ.get("POSTGRES_HOST", ""))
+    if embedded is not None:
+        checks.append(("the port in POSTGRES_HOST", embedded if embedded.strip() else "(empty)"))
+    if not plan:
+        checks.append(("NEO4J_PORT", os.environ.get("NEO4J_PORT", "")))
+    return [problem for name, value in checks if (problem := _port_problem(name, value))]
+
+
 def target_problems(*, plan: bool) -> list[str]:
     """Return what must still be set before the command may touch a database; empty when it may run.
+
+    A port that is not a number and a secret file that cannot be read are problems too: neither is
+    replaced by a default, because that would act on a server the operator did not name.
 
     A run needs POSTGRES_HOST and NEO4J_HOST, and refuses the built-in password for either store
     unless GROOVEMAP_ALLOW_DEFAULT_PASSWORDS is enabled. --plan reads PostgreSQL only, so it needs
@@ -483,6 +555,8 @@ def target_problems(*, plan: bool) -> list[str]:
     problems: list[str] = []
     hosts = ["POSTGRES_HOST"] if plan else ["POSTGRES_HOST", "NEO4J_HOST"]
     problems.extend(f"{name} is not set: set it to the host to act on" for name in hosts if not os.environ.get(name, "").strip())
+    problems.extend(_port_problems(plan=plan))
+    problems.extend(message for name, message in _SECRET_ERRORS if not plan or name.startswith("POSTGRES_"))
     if not plan and not _env_enabled(ALLOW_DEFAULT_PASSWORDS_ENV):
         for name, value in (("POSTGRES_PASSWORD", POSTGRES_PASSWORD), ("NEO4J_PASSWORD", NEO4J_PASSWORD)):
             if value == BUILT_IN_PASSWORD:

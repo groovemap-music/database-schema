@@ -62,7 +62,8 @@ POSTGRES_HOST=localhost NEO4J_HOST=localhost GROOVEMAP_ALLOW_DEFAULT_PASSWORDS=1
  It returns zero
 only after PostgreSQL and Neo4j both succeed; deployment uses that exit status as its readiness
 dependency. On PostgreSQL, success also means every declared table column has its declared type,
-nullability and default once the statements have run, and the package version is then recorded in
+nullability and default, and every declared key and index is present, once the statements have run
+([what exit 0 does not cover](docs/runtime-configuration.md)), and the package version is then recorded in
 `public.database_schema_version`. See [declared columns](docs/architecture/initializer.md#declared-columns-and-the-applied-version).
 
 ## Upgrading with `--plan`

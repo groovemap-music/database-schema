@@ -142,7 +142,7 @@ async def test_an_initializer_that_cannot_get_the_lock_in_time_applies_nothing_a
 
     failures = await create_postgres_schema(_FakePool(cursor), apply_lock_wait_ms=1000)
 
-    assert failures == len(list(_schema_statements()))
+    assert failures == len(list(_schema_statements())) + 2  # plus the drift check and the version record
     texts = cursor.texts()
     assert not any(text in _SCHEMA_STATEMENTS for text in texts)
     # It never held the lock, so it does not release it, but it does not leave the wait timeout behind.
@@ -172,7 +172,7 @@ async def test_an_error_taking_the_lock_applies_nothing_and_fails() -> None:
 
     failures = await create_postgres_schema(_FakePool(cursor))
 
-    assert failures == len(list(_schema_statements()))
+    assert failures == len(list(_schema_statements())) + 2  # plus the drift check and the version record
     assert not any(text in _SCHEMA_STATEMENTS for text in cursor.texts())
 
 

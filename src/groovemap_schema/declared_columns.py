@@ -15,6 +15,19 @@ columns. After a schema change, regenerate it with
 
     UPDATE_DECLARED_COLUMNS=1 INTEGRATION_TESTS=tests/integration/test_declared_columns.py just test-integration
 
+Beyond the columns, each table's primary, unique and foreign keys and its plain indexes are
+compared too (gm-database-schema-ri3i), because `CREATE INDEX IF NOT EXISTS` and `CREATE TABLE IF
+NOT EXISTS` skip an object that exists whatever its shape. The comparison is deliberately
+narrower than the catalog, so an installation an earlier release built keeps passing:
+
+- a key is its kind and columns (`PRIMARY KEY (id)`, `FOREIGN KEY (user_id) REFERENCES users(id)`);
+  the constraint name, `ON DELETE` action and deferrability are not compared;
+- an index is its name plus its definition (method, columns, expressions, predicate, uniqueness);
+- a key or an index the catalog has and the snapshot does not is never a failure (additive policy).
+
+A relation whose snapshot entry has no `keys` or `indexes` (the tables only a pgvector engine
+builds, until the snapshot is regenerated on one) is not checked for them.
+
 Only tables are compared (views are replaced on every init), and only relations the snapshot
 names: a relation another owner creates, a partition, or an extension's own table is not this
 schema's to judge.
@@ -62,6 +75,38 @@ WHERE c.relkind IN ('r', 'p')
   )
 ORDER BY n.nspname, c.relname, a.attnum
 """
+
+# Primary, unique and foreign keys of the same tables (not the copies a partition inherits).
+CATALOG_KEYS_QUERY = """
+SELECT n.nspname, c.relname, pg_catalog.pg_get_constraintdef(k.oid)
+FROM pg_catalog.pg_constraint k
+JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE k.contype IN ('p', 'u', 'f')
+  AND k.conparentid = 0
+  AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND c.relpersistence <> 't'
+  AND n.nspname = ANY(%s)
+ORDER BY n.nspname, c.relname, 3
+"""
+
+# Valid indexes that no key constraint owns (a key's index is compared as the key), by name.
+CATALOG_INDEXES_QUERY = """
+SELECT n.nspname, t.relname, i.relname, pg_catalog.pg_get_indexdef(i.oid)
+FROM pg_catalog.pg_index x
+JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
+JOIN pg_catalog.pg_class t ON t.oid = x.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+WHERE t.relkind IN ('r', 'p')
+  AND NOT t.relispartition
+  AND NOT i.relispartition
+  AND t.relpersistence <> 't'
+  AND x.indisvalid
+  AND n.nspname = ANY(%s)
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conindid = x.indexrelid AND k.contype IN ('p', 'u', 'x'))
+ORDER BY n.nspname, t.relname, i.relname
+"""
 INSTALLED_EXTENSIONS_QUERY = "SELECT extname FROM pg_catalog.pg_extension"
 _CURRENT_SEARCH_PATH_QUERY = "SELECT pg_catalog.current_setting('search_path')"
 _SET_SEARCH_PATH_QUERY = "SELECT pg_catalog.set_config('search_path', %s, false)"
@@ -83,6 +128,8 @@ class ColumnShape(NamedTuple):
 class DeclaredRelation(NamedTuple):
     columns: dict[str, ColumnShape]
     requires_extension: str | None = None  # absent from the catalog is expected while this extension is
+    keys: tuple[str, ...] | None = None  # primary, unique and foreign keys by kind and columns; None: not checked
+    indexes: dict[str, str] | None = None  # index name -> definition without its name; None: not checked
 
 
 class Drift(NamedTuple):
@@ -98,6 +145,24 @@ class Drift(NamedTuple):
 
 
 Catalog = dict[str, dict[str, ColumnShape]]
+Keys = dict[str, list[str]]
+Indexes = dict[str, dict[str, str]]
+
+# What of a key's definition is compared: its kind and columns, and for a foreign key the referenced
+# columns. Not the `ON DELETE`/`ON UPDATE` action, deferrability, `NOT VALID` or `INCLUDE`.
+_KEY_SHAPE_RE = re.compile(r"^(?:PRIMARY KEY|UNIQUE(?: NULLS NOT DISTINCT)?) \([^)]*\)|^FOREIGN KEY \([^)]*\) REFERENCES [^(]+\([^)]*\)")
+_INDEX_HEAD_RE = re.compile(r'^CREATE (UNIQUE )?INDEX (?:"(?:[^"]|"")+"|\S+) ON (?:ONLY )?')
+
+
+def key_shape(definition: str) -> str:
+    """The part of `pg_get_constraintdef` output that names what the key constrains."""
+    match = _KEY_SHAPE_RE.match(definition.strip())
+    return " ".join((match.group(0) if match else definition.strip()).split())
+
+
+def index_shape(definition: str) -> str:
+    """`pg_get_indexdef` output without the index's own name: `UNIQUE t USING btree (a)`."""
+    return " ".join(_INDEX_HEAD_RE.sub(lambda match: match.group(1) or "", definition.strip()).split())
 
 
 def _shape_from_json(raw: dict[str, Any]) -> ColumnShape:
@@ -117,7 +182,14 @@ def parse_declared_columns(document: dict[str, Any]) -> dict[str, DeclaredRelati
         columns = {column: _shape_from_json(shape) for column, shape in raw["columns"].items()}
         if not columns:
             raise ValueError(f"{name} declares no columns")
-        relations[name] = DeclaredRelation(columns, raw.get("requires_extension"))
+        keys = raw.get("keys")
+        indexes = raw.get("indexes")
+        relations[name] = DeclaredRelation(
+            columns,
+            raw.get("requires_extension"),
+            None if keys is None else tuple(str(key) for key in keys),
+            None if indexes is None else {str(index): str(shape) for index, shape in indexes.items()},
+        )
     if not relations:
         raise ValueError("the snapshot declares no relations")
     return relations
@@ -156,7 +228,17 @@ def render_declared_columns(relations: dict[str, DeclaredRelation]) -> str:
         for position, (column, shape) in enumerate(columns):
             comma = "," if position < len(columns) - 1 else ""
             lines.append(f"        {json.dumps(column)}: {json.dumps(_shape_to_json(shape))}{comma}")
-        lines.append("      }")
+        has_more = relation.keys is not None or relation.indexes is not None
+        lines.append("      }" + ("," if has_more else ""))
+        if relation.keys is not None:
+            lines.append(f'      "keys": {json.dumps(list(relation.keys))}' + ("," if relation.indexes is not None else ""))
+        if relation.indexes is not None:
+            lines.append('      "indexes": {')
+            indexes = sorted(relation.indexes.items())
+            for position, (index_name, index_def) in enumerate(indexes):
+                comma = "," if position < len(indexes) - 1 else ""
+                lines.append(f"        {json.dumps(index_name)}: {json.dumps(index_def)}{comma}")
+            lines.append("      }")
         lines.append("    }" + ("," if index < len(relations) - 1 else ""))
     lines.extend(["  }", "}", ""])
     return "\n".join(lines)
@@ -176,6 +258,22 @@ def catalog_from_rows(rows: list[tuple[Any, ...]]) -> Catalog:
     return catalog
 
 
+def keys_from_rows(rows: list[tuple[Any, ...]]) -> Keys:
+    """Group the rows of `CATALOG_KEYS_QUERY` by qualified relation name."""
+    keys: Keys = {}
+    for schema, relation, definition in rows:
+        keys.setdefault(f"{schema}.{relation}", []).append(key_shape(str(definition)))
+    return keys
+
+
+def indexes_from_rows(rows: list[tuple[Any, ...]]) -> Indexes:
+    """Group the rows of `CATALOG_INDEXES_QUERY` by qualified relation name, then index name."""
+    indexes: Indexes = {}
+    for schema, relation, index, definition in rows:
+        indexes.setdefault(f"{schema}.{relation}", {})[str(index)] = index_shape(str(definition))
+    return indexes
+
+
 def _describe_default(shape: ColumnShape) -> str:
     if shape.generated is not None:
         return f"GENERATED ALWAYS AS ({shape.default}) {shape.generated.upper()}"
@@ -184,7 +282,13 @@ def _describe_default(shape: ColumnShape) -> str:
     return "no default" if shape.default is None else f"DEFAULT {shape.default}"
 
 
-def compare_columns(declared: dict[str, DeclaredRelation], catalog: Catalog, installed_extensions: set[str]) -> tuple[list[Drift], list[Drift]]:
+def compare_columns(
+    declared: dict[str, DeclaredRelation],
+    catalog: Catalog,
+    installed_extensions: set[str],
+    keys: Keys | None = None,
+    indexes: Indexes | None = None,
+) -> tuple[list[Drift], list[Drift]]:
     """Return (mismatches, undeclared): what fails the init, and what is only reported.
 
     A declared relation or column that is missing, or a column whose type, nullability or default
@@ -192,6 +296,10 @@ def compare_columns(declared: dict[str, DeclaredRelation], catalog: Catalog, ins
     expected (the init skips it with a logged reason) and is neither. A column the catalog has but
     the declaration does not is reported only: a newer schema version or another owner may have
     added it, and leaving it is the additive-change policy.
+
+    With `keys` and `indexes` (what the catalog has), a declared key or index that is missing, and an
+    index whose definition differs, are mismatches too; what the catalog has beyond the declaration is
+    not reported.
     """
     mismatches: list[Drift] = []
     undeclared: list[Drift] = []
@@ -215,7 +323,35 @@ def compare_columns(declared: dict[str, DeclaredRelation], catalog: Catalog, ins
             if (have.default, have.identity, have.generated) != (want.default, want.identity, want.generated):
                 mismatches.append(Drift(name, column, f"has {_describe_default(have)}, declared {_describe_default(want)}"))
         undeclared.extend(Drift(name, column, "column is not declared by this schema version") for column in actual if column not in relation.columns)
+        if keys is not None and relation.keys is not None:
+            have_keys = set(keys.get(name, []))
+            mismatches.extend(Drift(name, None, f"key {key} is missing") for key in relation.keys if key not in have_keys)
+        if indexes is not None and relation.indexes is not None:
+            have_indexes = indexes.get(name, {})
+            for index, shape in relation.indexes.items():
+                found = have_indexes.get(index)
+                if found is None:
+                    mismatches.append(Drift(name, None, f"index {index} is missing (or invalid)"))
+                elif found != shape:
+                    mismatches.append(Drift(name, None, f"index {index} is {found}, declared {shape}"))
     return mismatches, undeclared
+
+
+async def _read_rows(cursor: Any, queries: tuple[str, ...], schemas: list[str]) -> list[list[tuple[Any, ...]]]:
+    """Run catalog queries for `schemas` under `CATALOG_SEARCH_PATH`, then restore the session search_path."""
+    await cursor.execute(_CURRENT_SEARCH_PATH_QUERY)
+    row = await cursor.fetchone()
+    previous = str(row[0]) if row and row[0] is not None else None
+    await cursor.execute(_SET_SEARCH_PATH_QUERY, (CATALOG_SEARCH_PATH,))
+    results: list[list[tuple[Any, ...]]] = []
+    try:
+        for query in queries:
+            await cursor.execute(query, (schemas,))
+            results.append(list(await cursor.fetchall()))
+    finally:
+        if previous is not None:
+            await cursor.execute(_SET_SEARCH_PATH_QUERY, (previous,))
+    return results
 
 
 async def read_catalog_columns(cursor: Any, schemas: list[str]) -> Catalog:
@@ -223,17 +359,14 @@ async def read_catalog_columns(cursor: Any, schemas: list[str]) -> Catalog:
 
     The session search_path is restored afterwards, so the pooled connection is left as found.
     """
-    await cursor.execute(_CURRENT_SEARCH_PATH_QUERY)
-    row = await cursor.fetchone()
-    previous = str(row[0]) if row and row[0] is not None else None
-    await cursor.execute(_SET_SEARCH_PATH_QUERY, (CATALOG_SEARCH_PATH,))
-    try:
-        await cursor.execute(CATALOG_COLUMNS_QUERY, (schemas,))
-        rows = await cursor.fetchall()
-    finally:
-        if previous is not None:
-            await cursor.execute(_SET_SEARCH_PATH_QUERY, (previous,))
-    return catalog_from_rows(list(rows))
+    (rows,) = await _read_rows(cursor, (CATALOG_COLUMNS_QUERY,), schemas)
+    return catalog_from_rows(rows)
+
+
+async def read_catalog_shape(cursor: Any, schemas: list[str]) -> tuple[Catalog, Keys, Indexes]:
+    """Read the columns, keys and indexes of the tables in `schemas` in one pinned search_path."""
+    columns, keys, indexes = await _read_rows(cursor, (CATALOG_COLUMNS_QUERY, CATALOG_KEYS_QUERY, CATALOG_INDEXES_QUERY), schemas)
+    return catalog_from_rows(columns), keys_from_rows(keys), indexes_from_rows(indexes)
 
 
 async def read_installed_extensions(cursor: Any) -> set[str]:
@@ -256,17 +389,17 @@ async def verify_declared_columns(cursor: Any, *, rolled_back_from: str | None =
         return 1
     schemas = sorted({name.split(".", 1)[0] for name in declared})
     try:
-        catalog = await read_catalog_columns(cursor, schemas)
+        catalog, keys, indexes = await read_catalog_shape(cursor, schemas)
         installed = await read_installed_extensions(cursor)
     except Exception as error:
         logger.error("❌ Schema drift check: could not read the catalog (%s); the applied schema is unverified", error)
         return 1
-    mismatches, undeclared = compare_columns(declared, catalog, installed)
+    mismatches, undeclared = compare_columns(declared, catalog, installed, keys, indexes)
     for drift in undeclared:
         logger.warning("⚠️ Schema drift: %s", drift)
     columns = sum(len(relation.columns) for relation in declared.values())
     if not mismatches:
-        logger.info("✅ Schema: %d declared columns in %d tables match the catalog", columns, len(declared))
+        logger.info("✅ Schema: %d declared columns in %d tables, with their keys and indexes, match the catalog", columns, len(declared))
         return 0
     if rolled_back_from is not None:
         for drift in mismatches:
@@ -275,8 +408,8 @@ async def verify_declared_columns(cursor: Any, *, rolled_back_from: str | None =
     for drift in mismatches:
         logger.error("❌ Schema drift: %s", drift)
     logger.error(
-        "❌ Schema: %d difference(s) between the declared columns and the catalog; the init does not change an existing "
-        "column, so restore each one (or apply the migration that should have) and run the init again",
+        "❌ Schema: %d difference(s) between the declared schema and the catalog; the init does not change an existing "
+        "column, key or index, so restore each one (or apply the migration that should have) and run the init again",
         len(mismatches),
     )
     return len(mismatches)
